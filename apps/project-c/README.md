@@ -108,7 +108,6 @@ az role assignment list \
   --assignee "$DEPLOYMENT_SP_OBJECT_ID" \
   --scope "$SCOPE" \
   --include-inherited \
-  --all \
   --query "[?roleDefinitionName=='Role Based Access Control Administrator'].{role:roleDefinitionName,scope:scope}" \
   --output table
 ```
@@ -175,8 +174,9 @@ JSON files.
 10. **Added test ingress:** `Ingress-Setup/` enables the AKS-managed Gateway API
    and deploys a public HTTP test route.
 11. **Validated locally:** formatting, JSON checks, backend-free initialization,
-   Terraform validation, and mocked tests are run as described below. No real
-   Azure plan or apply was run.
+   Terraform validation, and mocked tests are run as described below. Live
+   deployment has been attempted, but successful Azure deployment must still be
+   confirmed from the GitHub Actions run and Azure resource inventory.
 
 ## Local checks
 
@@ -207,29 +207,68 @@ state; ingress is enabled from your terminal after Terraform succeeds.
    printf 'Subscription: %s\nResource group: %s\n' "$SUBSCRIPTION_ID" "$DEV_RESOURCE_GROUP"
    ```
 
-2. **Have a subscription administrator confirm provider registration.** This
-   is a subscription-wide prerequisite and is not managed by the AKS module.
-   If it is not registered, the administrator runs:
+2. **Have a subscription administrator confirm provider registration.**
+   Provider registration is subscription-wide and is not managed by the AKS
+   module. Check both namespaces:
 
    ```bash
    az login
    az account set --subscription "$SUBSCRIPTION_ID"
+   az account show --query id --output tsv
    az provider show --namespace Microsoft.ManagedIdentity --query registrationState --output tsv
-   az provider register --namespace Microsoft.ManagedIdentity
-   az provider show --namespace Microsoft.ManagedIdentity --query registrationState --output tsv
+   az provider show --namespace Microsoft.ContainerService --query registrationState --output tsv
    ```
 
-   Wait until the last command reports `Registered`. The GitHub Actions
-   service principal must also be allowed to create the subnet and AKS role
-   assignments. If the dev resource group already exists from a previous
-   partial deployment, an Azure administrator should grant **Role Based Access
-   Control Administrator** at that group scope, as described above. Without
-   that permission, apply fails with
-   `Microsoft.Authorization/roleAssignments/write`. If an earlier apply
-   partially created resources, create a **new plan** after fixing permissions;
-   do not assume the previous saved plan is still current.
+   The account ID printed must match `$SUBSCRIPTION_ID`. If either provider
+   reports `NotRegistered`, a subscription administrator runs the matching
+   registration command, for example:
 
-3. **Run and review a dev plan from GitHub CLI:**
+   ```bash
+   az provider register --namespace Microsoft.ManagedIdentity
+   az provider register --namespace Microsoft.ContainerService
+   ```
+
+   Registration is asynchronous. Re-run `az provider show` for each namespace
+   and continue only after both report `Registered`. Do not rerun deployment
+   while either namespace is still `Registering`.
+
+3. **Ensure the deployment service principal can create role assignments.**
+   The dev resource group must exist before granting the role at its scope. If
+   it does not exist yet, first create it through a reviewed Terraform
+   deployment using an identity authorized to create the resource group. Once
+   it exists, an Azure administrator authorized to grant roles runs:
+
+   ```bash
+   DEPLOYMENT_SP_OBJECT_ID="d3375ec1-05f4-472c-bdfa-e86a3777099a"
+   SCOPE="/subscriptions/${SUBSCRIPTION_ID}/resourceGroups/${DEV_RESOURCE_GROUP}"
+
+   az ad sp show \
+     --id "$DEPLOYMENT_SP_OBJECT_ID" \
+     --query '{objectId:id,appId:appId,displayName:displayName}' \
+     --output json
+
+   az role assignment create \
+     --assignee-object-id "$DEPLOYMENT_SP_OBJECT_ID" \
+     --assignee-principal-type ServicePrincipal \
+     --role "Role Based Access Control Administrator" \
+     --scope "$SCOPE"
+
+   az role assignment list \
+     --assignee "$DEPLOYMENT_SP_OBJECT_ID" \
+     --scope "$SCOPE" \
+     --include-inherited \
+     --query "[?roleDefinitionName=='Role Based Access Control Administrator'].{role:roleDefinitionName,scope:scope}" \
+     --output table
+   ```
+
+   Verify the listed scope is the dev resource group and allow time for role
+   propagation. In the earlier error, the service principal has a conditional
+   subscription Owner grant, so an administrator with authority to grant this
+   role may need to perform the assignment. If Terraform still reports
+   `Microsoft.Authorization/roleAssignments/write`, stop and have an
+   administrator inspect the Azure authorization event and workflow identity.
+
+4. **Create and review a new dev plan:**
 
    ```bash
    gh auth status
@@ -241,12 +280,16 @@ state; ingress is enabled from your terminal after Terraform succeeds.
    ```
 
    Open the new plan run, confirm it succeeded, and review its Terraform plan.
-   Record that run's ID. It should include the dev resource group,
-   `projectc-vnet-01`, `projectc-subnet-01`, the subnet NSG, AKS cluster,
-   control-plane identity, and required role assignments. Do not apply if any
-   resource is in an unexpected group or the plan includes unexpected changes.
+   Record that successful plan run's ID. It should include the dev resource
+   group, `projectc-vnet-01`, `projectc-subnet-01`, the subnet NSG, AKS
+   cluster, control-plane identity, and required role assignments. Do not apply
+   if any resource is in an unexpected group or the plan includes unexpected
+   changes.
+   If a previous apply failed or the configuration changed, always create a new
+   plan; do not reuse an older saved plan.
 
-4. **Apply the reviewed saved plan:**
+5. **Apply that exact reviewed plan.** Keep the branch/commit unchanged between
+   plan and apply. Enter the run ID from the successful plan above:
 
    ```bash
    read -r -p "Successful plan run ID: " PLAN_RUN_ID
@@ -259,10 +302,11 @@ state; ingress is enabled from your terminal after Terraform succeeds.
    ```
 
    Watch the new apply run in GitHub and confirm it succeeds before continuing.
-   The workflow verifies the saved plan belongs to this app, environment, and
-   commit before applying it.
+   The workflow downloads that plan artifact and verifies the application,
+   environment, source commit, and run ID. If this check fails, create a fresh
+   plan on the current commit and apply using its run ID.
 
-5. **Enable ingress and provision its public address from your terminal.**
+6. **Enable ingress and provision its public address from your terminal.**
    Azure CLI **2.86.0 or later**, `kubectl`, and `kubelogin` are required.
    Check the version and upgrade with `az upgrade` if it is older than 2.86.0;
    then sign in as the configured Entra cluster administrator:
