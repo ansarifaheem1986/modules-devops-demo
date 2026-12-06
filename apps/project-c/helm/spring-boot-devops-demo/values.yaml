@@ -1,0 +1,32 @@
+replicaCount: 2
+
+image:
+  repository: ""
+  tag: latest
+  pullPolicy: IfNotPresent
+
+containerPort: 8080
+
+service:
+  type: ClusterIP
+  port: 8080
+
+app:
+  logLevel: INFO
+
+httpRoute:
+  enabled: true
+  gatewayName: project-c-gateway
+  gatewayNamespace: ingress-demo
+  hostnames: []
+  pathPrefix: /
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+terminationGracePeriodSeconds: 30
