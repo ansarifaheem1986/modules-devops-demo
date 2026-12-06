@@ -16,3 +16,5 @@ locals {
     }
   })
 }
+
+# AKS is intentionally not called from devops-demo; its active integration is in Project C.

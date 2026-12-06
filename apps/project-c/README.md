@@ -42,6 +42,18 @@ resource group:
 | stage | `projectc-vnet-stage-01` | `projectc-subnet-stage-01` | `projectc-stage-aks-nsg` | `projectc-stage-aks-01` |
 | prod | `projectc-vnet-prod-01` | `projectc-subnet-prod-01` | `projectc-prod-aks-nsg` | `projectc-prod-aks-01` |
 
+For dev, Terraform explicitly passes `IACC-ProjectC-dev-rg-01` as the resource
+group to the VNet/subnet/NSG module and to the AKS cluster and control-plane
+identity. The resource-placement test checks each of those resource-group
+values against the dev default resource group.
+
+Azure AKS also creates a separate **AKS-managed node resource group**
+(`MC_<cluster-resource-group>_<cluster-name>_<region>`) for platform-managed
+resources such as VM scale sets, load balancers, and the ingress Gateway's
+public IP. Azure controls that resource group; those platform-managed resources
+cannot be placed in `IACC-ProjectC-dev-rg-01`. The Project C NSG and AKS
+cluster/identity remain in the configured Project C resource group.
+
 These environments intentionally use overlapping address spaces. Keep their
 VNets isolated; do not peer them or route traffic between them unless their
 address plans are changed to non-overlapping ranges.

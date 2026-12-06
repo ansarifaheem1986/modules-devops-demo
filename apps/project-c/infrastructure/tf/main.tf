@@ -37,6 +37,7 @@ module "subnet" {
   }
 }
 
+# AKS is enabled only in Project C and uses this environment's created subnet.
 module "aks" {
   source = "../../../../modules/azure-aks"
   count  = var.aks_settings == null ? 0 : 1

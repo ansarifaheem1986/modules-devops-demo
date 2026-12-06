@@ -1,0 +1,81 @@
+mock_provider "azurerm" {
+  mock_data "azurerm_client_config" {
+    defaults = {
+      tenant_id = "00000000-0000-0000-0000-000000000000"
+    }
+  }
+}
+
+run "all_dev_project_resources_use_dev_resource_group" {
+  command = plan
+
+  variables {
+    pep_defaults = {
+      app_prefix      = "project-c"
+      project_code    = "PROJECT-C"
+      environment     = "dev"
+      subscription_id = "00000000-0000-0000-0000-000000000000"
+      resource_groups = {
+        default = "IACC-ProjectC-dev-rg-01"
+      }
+      tags = {
+        application = "project-c"
+      }
+    }
+
+    resource_group_settings = {
+      "IACC-ProjectC-dev-rg-01" = {
+        create   = true
+        location = "eastus"
+        tags     = {}
+      }
+    }
+
+    subnet_settings = {
+      name                          = "projectc-subnet-01"
+      virtual_network_name          = "projectc-vnet-01"
+      virtual_network_address_space = ["10.0.0.0/8"]
+      address_prefixes              = ["10.0.0.0/16"]
+      network_security_group_name   = "projectc-dev-aks-nsg"
+    }
+
+    aks_settings = {
+      name                         = "projectc-dev-aks-01"
+      dns_prefix                   = "projectc-dev-aks"
+      admin_principal_object_id    = "da45dc58-166f-4dde-a109-775375cf65c3"
+      api_server_authorized_ranges = ["68.201.190.123/32"]
+      system_node_pool = {
+        name       = "system"
+        vm_size    = "Standard_D2s_v5"
+        node_count = 1
+      }
+      user_node_pool = {
+        name       = "user"
+        vm_size    = "Standard_D2s_v5"
+        node_count = 1
+      }
+    }
+  }
+
+  assert {
+    condition     = output.resource_group_name == "IACC-ProjectC-dev-rg-01"
+    error_message = "The Project C dev root resource group must match the dev configuration."
+  }
+
+  assert {
+    condition = (
+      output.subnet_resource_group_name == output.resource_group_name &&
+      output.virtual_network_resource_group_name == output.resource_group_name &&
+      output.network_security_group_resource_group_name == output.resource_group_name
+    )
+    error_message = "The dev VNet, subnet, and NSG must all be placed in IACC-ProjectC-dev-rg-01."
+  }
+
+  assert {
+    condition = (
+      output.aks_resource_group_name == output.resource_group_name &&
+      output.aks_control_plane_identity_resource_group_name == output.resource_group_name
+    )
+    error_message = "The dev AKS cluster and its control-plane identity must be placed in IACC-ProjectC-dev-rg-01."
+  }
+}

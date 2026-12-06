@@ -13,6 +13,11 @@ output "resource_group_name" {
   value       = azurerm_kubernetes_cluster.main.resource_group_name
 }
 
+output "control_plane_identity_resource_group_name" {
+  description = "Resource group containing the AKS control-plane identity."
+  value       = azurerm_user_assigned_identity.control_plane.resource_group_name
+}
+
 output "location" {
   description = "Azure region containing the AKS cluster."
   value       = azurerm_kubernetes_cluster.main.location

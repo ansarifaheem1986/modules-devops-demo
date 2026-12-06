@@ -2,7 +2,9 @@
 
 The devops-demo Terraform root manages its configured resource groups using the
 shared `modules/azure-resource-group` module. AKS is not configured in this
-app; the reusable AKS module is called from Project C.
+app. The AKS module is intentionally not called here; its active integration is
+in Project C, where it is wired to that environment's VNet subnet and access
+settings.
 
 The JSON files contain the per-environment subscription and resource-group
 settings. `devops-demo.example.json` is a starter template with a placeholder

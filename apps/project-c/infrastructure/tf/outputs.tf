@@ -58,6 +58,16 @@ output "network_security_group_name" {
   value       = try(module.subnet[0].network_security_group_name, null)
 }
 
+output "network_security_group_resource_group_name" {
+  description = "Resource group containing the AKS subnet NSG, or null when no subnet is configured."
+  value       = try(module.subnet[0].network_security_group_resource_group_name, null)
+}
+
+output "virtual_network_resource_group_name" {
+  description = "Resource group containing the AKS VNet, or null when no subnet is configured."
+  value       = try(module.subnet[0].virtual_network_resource_group_name, null)
+}
+
 output "aks_id" {
   description = "AKS cluster ID, or null when AKS is not configured."
   value       = try(module.aks[0].id, null)
@@ -71,6 +81,11 @@ output "aks_name" {
 output "aks_resource_group_name" {
   description = "Resource group containing AKS, or null when AKS is not configured."
   value       = try(module.aks[0].resource_group_name, null)
+}
+
+output "aks_control_plane_identity_resource_group_name" {
+  description = "Resource group containing the AKS control-plane identity, or null when AKS is not configured."
+  value       = try(module.aks[0].control_plane_identity_resource_group_name, null)
 }
 
 output "aks_cluster_admin_role_assignment_id" {
