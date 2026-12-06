@@ -338,25 +338,30 @@ state; ingress is enabled from your terminal after Terraform succeeds.
 
    ```bash
    az group show --name "$DEV_RESOURCE_GROUP" --query '{name:name,location:location}' --output table
+
    az network vnet show \
      --resource-group "$DEV_RESOURCE_GROUP" \
      --name projectc-vnet-01 \
      --query '{name:name,resourceGroup:resourceGroup,provisioningState:provisioningState}' \
      --output table
+
    az network nsg show \
      --resource-group "$DEV_RESOURCE_GROUP" \
      --name projectc-dev-aks-nsg \
      --query '{name:name,resourceGroup:resourceGroup,provisioningState:provisioningState}' \
      --output table
+
    az aks show \
      --resource-group "$DEV_RESOURCE_GROUP" \
      --name projectc-dev-aks-01 \
      --query '{name:name,resourceGroup:resourceGroup,provisioningState:provisioningState,nodeResourceGroup:nodeResourceGroup}' \
      --output table
+
    AKS_NODE_RESOURCE_GROUP="$(az aks show \
      --resource-group "$DEV_RESOURCE_GROUP" \
      --name projectc-dev-aks-01 \
      --query nodeResourceGroup --output tsv)"
+     
    az network public-ip list \
      --resource-group "$AKS_NODE_RESOURCE_GROUP" \
      --query '[].{name:name,ipAddress:ipAddress,provisioningState:provisioningState}' \
