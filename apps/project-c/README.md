@@ -173,10 +173,9 @@ state; ingress is enabled from your terminal after Terraform succeeds.
    printf 'Subscription: %s\nResource group: %s\n' "$SUBSCRIPTION_ID" "$DEV_RESOURCE_GROUP"
    ```
 
-2. **Have a subscription administrator confirm provider registration.** The
-   AKS module also registers this provider, but only an identity with
-   subscription registration permission can do so. If it is not registered,
-   the administrator runs:
+2. **Have a subscription administrator confirm provider registration.** This
+   is a subscription-wide prerequisite and is not managed by the AKS module.
+   If it is not registered, the administrator runs:
 
    ```bash
    az login

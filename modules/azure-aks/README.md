@@ -2,11 +2,11 @@
 
 Creates an Azure Kubernetes Service (AKS) cluster with a Linux system node pool
 and a separate Linux user node pool. The resource group must already exist.
-The module registers the subscription's `Microsoft.ManagedIdentity` resource
-provider before creating its control-plane identity. The identity running
-Terraform must have subscription-level permission to register resource
-providers; if it does not, a subscription administrator must register the
-provider before deployment.
+The subscription must have the `Microsoft.ManagedIdentity` resource provider
+registered before deployment. Resource-provider registration is a
+subscription-wide prerequisite and is managed outside this reusable module;
+register it once through an Azure administrator rather than importing or
+managing it as an AKS module resource.
 The cluster uses a user-assigned control-plane identity, Azure CNI Overlay, and
 Microsoft Entra authentication with Azure RBAC. The control-plane identity gets
 Network Contributor on the provided node subnet; the configured Entra principal
