@@ -89,7 +89,7 @@ jobs:
       AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       AKS_RESOURCE_GROUP: ${{ vars.AKS_RESOURCE_GROUP }}
       AKS_CLUSTER_NAME: ${{ vars.AKS_CLUSTER_NAME }}
-      IMAGE_REPOSITORY: ${{ vars.SPRING_BOOT_IMAGE_REPOSITORY }}
+      IMAGE_REPOSITORY: tausifplanomasjid/spring-boot-devops-demo
       IMAGE_TAG: ${{ inputs.version }}
       HELM_RELEASE: spring-boot-demo-${{ inputs.environment }}
       HELM_VALUES: apps/project-c/helm/spring-boot-devops-demo/values-${{ inputs.environment }}.yaml
@@ -107,7 +107,6 @@ jobs:
           : "${AZURE_SUBSCRIPTION_ID:?Add AZURE_SUBSCRIPTION_ID as a GitHub Actions secret.}"
           : "${AKS_RESOURCE_GROUP:?Set AKS_RESOURCE_GROUP in the selected GitHub environment.}"
           : "${AKS_CLUSTER_NAME:?Set AKS_CLUSTER_NAME in the selected GitHub environment.}"
-          : "${IMAGE_REPOSITORY:?Set SPRING_BOOT_IMAGE_REPOSITORY as a repository variable.}"
           if [[ ! "$IMAGE_TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
             echo "::error::Image tag contains unsupported characters."
             exit 1
