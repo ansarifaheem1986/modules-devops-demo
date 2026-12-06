@@ -21,6 +21,9 @@ requires a DNS hostname and certificate.
 
 - The selected Project C AKS cluster has been deployed successfully.
 - Azure CLI, `kubectl`, and `kubelogin` are installed.
+- Azure CLI version **2.86.0 or later** is required by the managed Gateway API
+  feature. Check with `az version --query '"azure-cli"' --output tsv`; upgrade
+  with `az upgrade` or `brew upgrade azure-cli` before continuing.
 - Sign in with the Entra principal configured as the cluster admin:
 
   ```bash

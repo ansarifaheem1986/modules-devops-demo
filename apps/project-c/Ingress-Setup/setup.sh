@@ -15,6 +15,25 @@ case "$environment" in
     ;;
 esac
 
+for command in az jq kubectl kubelogin; do
+  if ! command -v "$command" >/dev/null 2>&1; then
+    echo "Required command '$command' was not found in PATH." >&2
+    exit 1
+  fi
+done
+
+azure_cli_version="$(az version --query '"azure-cli"' --output tsv)"
+if [[ ! "$azure_cli_version" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+  echo "Could not determine Azure CLI version (reported: '$azure_cli_version')." >&2
+  exit 1
+fi
+azure_cli_major="${BASH_REMATCH[1]}"
+azure_cli_minor="${BASH_REMATCH[2]}"
+if (( azure_cli_major < 2 || (azure_cli_major == 2 && azure_cli_minor < 86) )); then
+  echo "Azure CLI 2.86.0 or newer is required for AKS managed Gateway API; found $azure_cli_version. Upgrade Azure CLI and retry." >&2
+  exit 1
+fi
+
 resource_group="IACC-ProjectC-${environment}-rg-01"
 cluster_name="projectc-${environment}-aks-01"
 script_dir="$(cd -- "$(dirname -- "$0")" && pwd)"

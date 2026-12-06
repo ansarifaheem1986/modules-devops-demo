@@ -50,9 +50,11 @@ values against the dev default resource group.
 Azure AKS also creates a separate **AKS-managed node resource group**
 (`MC_<cluster-resource-group>_<cluster-name>_<region>`) for platform-managed
 resources such as VM scale sets, load balancers, and the ingress Gateway's
-public IP. Azure controls that resource group; those platform-managed resources
-cannot be placed in `IACC-ProjectC-dev-rg-01`. The Project C NSG and AKS
-cluster/identity remain in the configured Project C resource group.
+public IP. The ingress public IP is provisioned when the managed Gateway
+controller accepts the Kubernetes `Gateway`; it is not a standalone IP
+Terraform resource and may be in that AKS-managed resource group, not
+`IACC-ProjectC-dev-rg-01`. The Project C NSG, VNet, subnet, AKS cluster, and
+control-plane identity are in the configured Project C resource group.
 
 These environments intentionally use overlapping address spaces. Keep their
 VNets isolated; do not peer them or route traffic between them unless their
@@ -79,10 +81,29 @@ test Gateway accepts public HTTP. See [Ingress-Setup](./Ingress-Setup/README.md)
 for feature enablement, test manifests, endpoint discovery, and cleanup. Use
 TLS and a reviewed, restricted design before exposing production workloads.
 
-The GitHub Actions identity used for Terraform must be authorized to create
-role assignments for Network Contributor on the AKS subnet and Azure Kubernetes
-Service RBAC Cluster Admin on each cluster. Running the local ingress setup
-script also requires permission to update the selected AKS resource.
+The GitHub Actions service principal used for Terraform must be able to create
+role assignments: Network Contributor on the AKS subnet and the two AKS RBAC
+roles on each cluster. An Azure administrator should grant it **Role Based
+Access Control Administrator** at the Project C resource-group scope (rather
+than Owner at subscription scope). For dev, the scope is
+`/subscriptions/<subscription-id>/resourceGroups/IACC-ProjectC-dev-rg-01`.
+Repeat for the stage and prod resource groups if those environments will also
+be deployed. For example, an administrator with permission to grant roles can
+run:
+
+```bash
+az role assignment create \
+  --assignee-object-id <github-actions-service-principal-object-id> \
+  --assignee-principal-type ServicePrincipal \
+  --role "Role Based Access Control Administrator" \
+  --scope "/subscriptions/<subscription-id>/resourceGroups/IACC-ProjectC-dev-rg-01"
+```
+
+The GitHub Actions service principal object ID is the `client` principal's
+object ID shown in the Azure authorization error (not the application/client
+ID). Re-run the workflow after the role assignment has propagated. Running the
+local ingress setup script also requires permission to update the selected AKS
+resource.
 
 AKS runs two one-node pools in each of three environments, so confirm the
 compute cost for six `Standard_D2s_v5` nodes plus the Azure-managed public
@@ -137,11 +158,138 @@ terraform -chdir=apps/project-c/infrastructure/tf test -no-color
 
 ## Deployment
 
-In the **Terraform Deploy** workflow, select dev, stage, or prod and run the
-`plan` action first. Review the real plan carefully and record the Plan workflow
-run ID shown in its summary. To apply that exact plan, rerun the workflow for
-the same environment and commit with action `apply`, then provide the Plan run
-ID. The plan artifact is checked against its environment and commit before it
-is applied. Do not apply until the plan is reviewed and approved, especially
-for prod. The Terraform module tests use a mock provider and do not create
-Azure resources.
+### Console steps for dev
+
+Run these commands from the repository root on branch `project-c`. Terraform
+uses the repository's **Terraform Deploy** GitHub Actions workflow and remote
+state; ingress is enabled from your terminal after Terraform succeeds.
+
+1. **Check the selected configuration and subscription:**
+
+   ```bash
+   jq empty apps/project-c/project-c.json
+   SUBSCRIPTION_ID="$(jq -r '.environments.dev.subscription_id' apps/project-c/project-c.json)"
+   DEV_RESOURCE_GROUP="$(jq -r '.environments.dev.resource_groups.default' apps/project-c/project-c.json)"
+   printf 'Subscription: %s\nResource group: %s\n' "$SUBSCRIPTION_ID" "$DEV_RESOURCE_GROUP"
+   ```
+
+2. **Have a subscription administrator confirm provider registration.** The
+   AKS module also registers this provider, but only an identity with
+   subscription registration permission can do so. If it is not registered,
+   the administrator runs:
+
+   ```bash
+   az login
+   az account set --subscription "$SUBSCRIPTION_ID"
+   az provider show --namespace Microsoft.ManagedIdentity --query registrationState --output tsv
+   az provider register --namespace Microsoft.ManagedIdentity
+   az provider show --namespace Microsoft.ManagedIdentity --query registrationState --output tsv
+   ```
+
+   Wait until the last command reports `Registered`. The GitHub Actions
+   service principal must also be allowed to create the subnet and AKS role
+   assignments. If the dev resource group already exists from a previous
+   partial deployment, an Azure administrator should grant **Role Based Access
+   Control Administrator** at that group scope, as described above. Without
+   that permission, apply fails with
+   `Microsoft.Authorization/roleAssignments/write`. If an earlier apply
+   partially created resources, create a **new plan** after fixing permissions;
+   do not assume the previous saved plan is still current.
+
+3. **Run and review a dev plan from GitHub CLI:**
+
+   ```bash
+   gh auth status
+   gh workflow run terraform-deploy.yml --ref project-c \
+     -f application=project-c \
+     -f environment=dev \
+     -f action=plan
+   gh run list --workflow terraform-deploy.yml --branch project-c --limit 5
+   ```
+
+   Open the new plan run, confirm it succeeded, and review its Terraform plan.
+   Record that run's ID. It should include the dev resource group,
+   `projectc-vnet-01`, `projectc-subnet-01`, the subnet NSG, AKS cluster,
+   control-plane identity, and required role assignments. Do not apply if any
+   resource is in an unexpected group or the plan includes unexpected changes.
+
+4. **Apply the reviewed saved plan:**
+
+   ```bash
+   read -r -p "Successful plan run ID: " PLAN_RUN_ID
+   gh workflow run terraform-deploy.yml --ref project-c \
+     -f application=project-c \
+     -f environment=dev \
+     -f action=apply \
+     -f plan_run_id="$PLAN_RUN_ID"
+   gh run list --workflow terraform-deploy.yml --branch project-c --limit 5
+   ```
+
+   Watch the new apply run in GitHub and confirm it succeeds before continuing.
+   The workflow verifies the saved plan belongs to this app, environment, and
+   commit before applying it.
+
+5. **Enable ingress and provision its public address from your terminal.**
+   Azure CLI **2.86.0 or later**, `kubectl`, and `kubelogin` are required.
+   Check the version and upgrade with `az upgrade` if it is older than 2.86.0;
+   then sign in as the configured Entra cluster administrator:
+
+   ```bash
+   az version --query '"azure-cli"' --output tsv
+   az upgrade
+   az version --query '"azure-cli"' --output tsv
+   az login
+   az account set --subscription "$SUBSCRIPTION_ID"
+   az account show --query '{subscription:id,name:name}' --output table
+   bash apps/project-c/Ingress-Setup/setup.sh dev
+   ```
+
+   The setup script enables AKS managed Gateway API, retrieves kubeconfig,
+   applies the sample service and Gateway, waits for an address, and prints the
+   HTTP endpoint. Check it with:
+
+   ```bash
+   kubectl get gateway project-c-gateway --namespace ingress-demo
+   kubectl get gatewayclass approuting-istio
+   ```
+
+   Verify Terraform-managed resources are in the dev resource group and locate
+   the ingress IP:
+
+   ```bash
+   az group show --name "$DEV_RESOURCE_GROUP" --query '{name:name,location:location}' --output table
+   az network vnet show \
+     --resource-group "$DEV_RESOURCE_GROUP" \
+     --name projectc-vnet-01 \
+     --query '{name:name,resourceGroup:resourceGroup,provisioningState:provisioningState}' \
+     --output table
+   az network nsg show \
+     --resource-group "$DEV_RESOURCE_GROUP" \
+     --name projectc-dev-aks-nsg \
+     --query '{name:name,resourceGroup:resourceGroup,provisioningState:provisioningState}' \
+     --output table
+   az aks show \
+     --resource-group "$DEV_RESOURCE_GROUP" \
+     --name projectc-dev-aks-01 \
+     --query '{name:name,resourceGroup:resourceGroup,provisioningState:provisioningState,nodeResourceGroup:nodeResourceGroup}' \
+     --output table
+   AKS_NODE_RESOURCE_GROUP="$(az aks show \
+     --resource-group "$DEV_RESOURCE_GROUP" \
+     --name projectc-dev-aks-01 \
+     --query nodeResourceGroup --output tsv)"
+   az network public-ip list \
+     --resource-group "$AKS_NODE_RESOURCE_GROUP" \
+     --query '[].{name:name,ipAddress:ipAddress,provisioningState:provisioningState}' \
+     --output table
+   ```
+
+   The application-routing public IP is created by the AKS-managed controller,
+   not by Terraform, and can be in the AKS `MC_*` managed node resource group.
+   This is an Azure-managed exception to Project C resource-group placement;
+   Terraform-managed app resources remain in `IACC-ProjectC-dev-rg-01`.
+
+For stage or prod, select that environment instead of `dev`, review its
+environment-specific plan, and run `setup.sh stage` or `setup.sh prod` after a
+successful apply. Do not deploy prod without reviewing its plan. The Terraform
+tests use mock providers and do not create Azure resources; confirm live
+deployment through the workflow and Azure resource inventory.
