@@ -372,17 +372,13 @@ The custom-resource ABAC condition feature is currently preview.
 SUBSCRIPTION_ID="ca96aa9c-57ea-4595-972b-15cf344b72e3"
 RESOURCE_GROUP="IACC-ProjectC-dev-rg-01"
 CLUSTER_NAME="projectc-dev-aks-01"
-DEPLOYMENT_CLIENT_ID="<AZURE_CLIENT_ID GitHub Environment secret>"
-DEPLOYMENT_SP_OBJECT_ID="$(az ad sp show \
-  --id "$DEPLOYMENT_CLIENT_ID" \
-  --query id \
-  --output tsv)"
-EXPECTED_DEPLOYMENT_SP_OBJECT_ID="d3375ec1-05f4-472c-bdfa-e86a3777099a"
+DEPLOYMENT_SP_OBJECT_ID="d3375ec1-05f4-472c-bdfa-e86a3777099a"
 
-if [[ "$DEPLOYMENT_SP_OBJECT_ID" != "$EXPECTED_DEPLOYMENT_SP_OBJECT_ID" ]]; then
-  echo "Resolved service principal object ID does not match the failed workflow identity." >&2
-  exit 1
-fi
+# Resolve this object ID first to confirm it is a service principal.
+az ad sp show \
+  --id "$DEPLOYMENT_SP_OBJECT_ID" \
+  --query '{objectId:id,clientId:appId,displayName:displayName}' \
+  --output table
 
 AKS_ID="$(az aks show \
   --subscription "$SUBSCRIPTION_ID" \
@@ -399,7 +395,8 @@ az role assignment create \
   --scope "$NAMESPACE_SCOPE"
 
 ROLE_FILE="$(mktemp)"
-trap 'rm -f "$ROLE_FILE"' EXIT
+CONDITION_FILE="$(mktemp)"
+trap 'rm -f "$ROLE_FILE" "$CONDITION_FILE"' EXIT
 
 cat > "$ROLE_FILE" <<EOF
 {
@@ -421,18 +418,17 @@ EOF
 
 az role definition create --role-definition "@${ROLE_FILE}"
 
-CRD_GROUP="Microsoft.ContainerService/managedClusters/customResources:group"
-CRD_KIND="Microsoft.ContainerService/managedClusters/customResources:kind"
-CRD_CONDITION="(
+cat > "$CONDITION_FILE" <<'EOF'
+(
   (!(ActionMatches{'Microsoft.ContainerService/managedClusters/customresources/read'}))
   OR
   (
-    @Request[${CRD_GROUP}] StringEqualsIgnoreCase 'gateway.networking.k8s.io'
+    @Request[Microsoft.ContainerService/managedClusters/customResources:group] StringEqualsIgnoreCase 'gateway.networking.k8s.io'
     AND
     (
-      @Request[${CRD_KIND}] StringEqualsIgnoreCase 'gateways'
+      @Request[Microsoft.ContainerService/managedClusters/customResources:kind] StringEqualsIgnoreCase 'gateways'
       OR
-      @Request[${CRD_KIND}] StringEqualsIgnoreCase 'httproutes'
+      @Request[Microsoft.ContainerService/managedClusters/customResources:kind] StringEqualsIgnoreCase 'httproutes'
     )
   )
 )
@@ -441,12 +437,12 @@ AND
   (!(ActionMatches{'Microsoft.ContainerService/managedClusters/customresources/write'}))
   OR
   (
-    @Request[${CRD_GROUP}] StringEqualsIgnoreCase 'gateway.networking.k8s.io'
+    @Request[Microsoft.ContainerService/managedClusters/customResources:group] StringEqualsIgnoreCase 'gateway.networking.k8s.io'
     AND
     (
-      @Request[${CRD_KIND}] StringEqualsIgnoreCase 'gateways'
+      @Request[Microsoft.ContainerService/managedClusters/customResources:kind] StringEqualsIgnoreCase 'gateways'
       OR
-      @Request[${CRD_KIND}] StringEqualsIgnoreCase 'httproutes'
+      @Request[Microsoft.ContainerService/managedClusters/customResources:kind] StringEqualsIgnoreCase 'httproutes'
     )
   )
 )
@@ -455,22 +451,28 @@ AND
   (!(ActionMatches{'Microsoft.ContainerService/managedClusters/customresources/delete'}))
   OR
   (
-    @Request[${CRD_GROUP}] StringEqualsIgnoreCase 'gateway.networking.k8s.io'
+    @Request[Microsoft.ContainerService/managedClusters/customResources:group] StringEqualsIgnoreCase 'gateway.networking.k8s.io'
     AND
     (
-      @Request[${CRD_KIND}] StringEqualsIgnoreCase 'gateways'
+      @Request[Microsoft.ContainerService/managedClusters/customResources:kind] StringEqualsIgnoreCase 'gateways'
       OR
-      @Request[${CRD_KIND}] StringEqualsIgnoreCase 'httproutes'
+      @Request[Microsoft.ContainerService/managedClusters/customResources:kind] StringEqualsIgnoreCase 'httproutes'
     )
   )
-)"
+)
+EOF
+
+if [[ ! -s "$CONDITION_FILE" ]]; then
+  echo "The Gateway API role-assignment condition is empty; refusing to create the assignment." >&2
+  exit 1
+fi
 
 az role assignment create \
   --assignee-object-id "$DEPLOYMENT_SP_OBJECT_ID" \
   --assignee-principal-type ServicePrincipal \
   --role "Project C Gateway API CRD Writer" \
   --scope "$AKS_ID" \
-  --condition "$CRD_CONDITION" \
+  --condition "$(cat "$CONDITION_FILE")" \
   --condition-version "2.0"
 ```
 
@@ -478,7 +480,12 @@ The administrator needs permission to create custom role definitions and role
 assignments. Role definition names must be unique within the subscription; if
 this custom role already exists, verify its `DataActions` and assignable scope
 and skip only the `az role definition create` command. Allow several minutes
-for role-assignment propagation. Then check access using the same service
+for role-assignment propagation. Azure CLI may print a preview warning for
+`--condition` and `--condition-version`; that warning is informational. The
+condition is written to a temporary file and passed directly to the command,
+so keep this block in the same shell session. If Azure says `--condition` is
+missing, stop and check that the condition file is non-empty rather than
+retrying with an empty variable. Then check access using the same service
 principal as the workflow (or retry the deployment workflow):
 
 ```bash
