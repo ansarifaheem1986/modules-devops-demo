@@ -17,6 +17,7 @@ QA is intentionally not configured.
 | `infrastructure/tf/versions.tf` | Pins Terraform/AzureRM and configures the Azure Storage backend. |
 | `infrastructure/tf/outputs.tf` | Exposes resource-group, network, AKS, and role-assignment details. |
 | `infrastructure/tf/tests/` | Mocked tests cover AKS and environment-specific network wiring. |
+| `runbook_aks_deployment.md` | Standalone, end-to-end instructions for Terraform plan/apply, AKS and Gateway verification, Spring Boot deployment, and URL testing. |
 | `Ingress-Setup/` | AKS managed Gateway API setup, sample HTTP application, and public Gateway/HTTPRoute manifests. |
 | `helm/spring-boot-devops-demo/` | Helm chart for the Spring Boot demo image, health probes, ClusterIP Service, and Gateway API HTTPRoute. |
 | `.github/workflows/terraform-deploy.yml` | Plans, uploads/downloads a saved plan, applies it, or destroys Project C's selected environment. |
@@ -204,6 +205,11 @@ terraform -chdir=apps/project-c/infrastructure/tf test -no-color
 ```
 
 ## Deployment
+
+For a standalone step-by-step guide from cloning/forking through Terraform
+plan/apply, AKS and Gateway verification, Spring Boot deployment, and endpoint
+testing, see the [Project C AKS deployment runbook](./runbook_aks_deployment.md).
+The detailed steps are also kept in this README below.
 
 ### Start here: clone the repository and prepare access
 
@@ -638,42 +644,18 @@ this, substituting the same values stored in the separate secrets:
 }
 ```
 
-The service principal must also be authorized to access Kubernetes. A
-subscription/resource-group Contributor role by itself does not grant
-Kubernetes RBAC. An Azure administrator can grant AKS Cluster User and AKS
-RBAC Cluster Admin on the selected cluster. In an administrator's shell, set
-`AZURE_CLIENT_ID` to the same application/client ID saved in the GitHub secret,
-then run:
-
-```bash
-SUBSCRIPTION_ID="ca96aa9c-57ea-4595-972b-15cf344b72e3"
-RESOURCE_GROUP="IACC-ProjectC-dev-rg-01"
-CLUSTER_NAME="projectc-dev-aks-01"
-AZURE_CLIENT_ID="<GitHub AZURE_CLIENT_ID value>"
-DEPLOYMENT_SP_OBJECT_ID="$(az ad sp show --id "$AZURE_CLIENT_ID" --query id --output tsv)"
-CLUSTER_ID="$(az aks show \
-  --subscription "$SUBSCRIPTION_ID" \
-  --resource-group "$RESOURCE_GROUP" \
-  --name "$CLUSTER_NAME" \
-  --query id --output tsv)"
-
-az role assignment create \
-  --assignee-object-id "$DEPLOYMENT_SP_OBJECT_ID" \
-  --assignee-principal-type ServicePrincipal \
-  --role "Azure Kubernetes Service Cluster User Role" \
-  --scope "$CLUSTER_ID"
-
-az role assignment create \
-  --assignee-object-id "$DEPLOYMENT_SP_OBJECT_ID" \
-  --assignee-principal-type ServicePrincipal \
-  --role "Azure Kubernetes Service RBAC Cluster Admin" \
-  --scope "$CLUSTER_ID"
-```
-
-Repeat with the stage/prod cluster IDs if deploying to those environments.
-The deployment workflow uses service-principal authentication through
-`kubelogin`; no Docker Hub login secret is needed by the deploy workflow when
-the image is public.
+The deployment service principal must be authorized separately from the human
+principal configured as `admin_principal_object_id`. In the reported failed
+run, the service principal object ID was
+`d3375ec1-05f4-472c-bdfa-e86a3777099a`; the Terraform-configured human
+principal is a different identity. The deployment workflow needs
+namespace-scoped AKS RBAC Writer and a custom-resource role for Gateway API
+`Gateway` and `HTTPRoute` resources. Follow the [deployment runbook's Azure
+RBAC setup](./runbook_aks_deployment.md#8-deploy-the-spring-boot-application-to-aks)
+as an Azure administrator. Do not assign cluster-wide Cluster Admin to the
+deployment identity just to work around the missing Gateway API permission.
+No Docker Hub login secret is needed by the deploy workflow when the image is
+public.
 
 ### Build the image, then deploy it
 

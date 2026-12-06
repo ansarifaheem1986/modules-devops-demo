@@ -163,7 +163,10 @@ jobs:
             --client-id "$AZURE_CLIENT_ID" \
             --client-secret "$AZURE_CLIENT_SECRET" \
             --tenant-id "$AZURE_TENANT_ID"
-          kubectl get gateway project-c-gateway --namespace ingress-demo
+          if ! kubectl get gateway project-c-gateway --namespace ingress-demo; then
+            echo "::error::The Azure service principal used by this workflow cannot read the Gateway API resource. Assign Azure Kubernetes Service RBAC Writer on the ingress-demo namespace and the Gateway API custom-resource role described in apps/project-c/runbook_aks_deployment.md, then retry after role-assignment propagation."
+            exit 1
+          fi
 
       - name: Lint Helm chart
         run: |
