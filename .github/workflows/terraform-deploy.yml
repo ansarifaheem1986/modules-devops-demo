@@ -64,6 +64,7 @@ jobs:
       ARM_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
       ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      RUNNER_SSH_PUBLIC_KEY: ${{ vars.RUNNER_SSH_PUBLIC_KEY }}
 
       TF_STATE_KEY: ${{ inputs.application }}-${{ inputs.environment }}.tfstate
 
@@ -122,9 +123,20 @@ jobs:
                    else
                      {}
                    end)
+                + (if $environment_config | has("runner") then
+                     {runner_settings: ($environment_config.runner + {
+                       admin_ssh_public_key: (if $environment_config.runner.create then env.RUNNER_SSH_PUBLIC_KEY else "" end)
+                     })}
+                   else
+                     {}
+                   end)
               end
           ' "$GITHUB_WORKSPACE/apps/${{ inputs.application }}/${{ inputs.application }}.json" \
             > terraform.tfvars.json
+
+          if jq -e '.runner_settings.create == true' terraform.tfvars.json >/dev/null 2>&1; then
+            : "${RUNNER_SSH_PUBLIC_KEY:?Set RUNNER_SSH_PUBLIC_KEY in the dev GitHub Environment variables before planning or applying the runner VM.}"
+          fi
 
       - name: Verify default resource group is configured for creation
         run: |
@@ -254,6 +266,16 @@ jobs:
             -input=false \
             -auto-approve \
             tfplan
+
+      - name: Summarize private runner addresses
+        if: inputs.application == 'project-c' && inputs.environment == 'dev' && inputs.action == 'apply'
+        run: |
+          {
+            echo "### Private GitHub Actions runner"
+            echo "- Private IP: $(terraform output -raw github_runner_private_ip)"
+            echo "- Static NAT egress IP: $(terraform output -raw github_runner_egress_ip)"
+            echo "- The same static NAT IP is allowlisted by the stage and prod Terraform configurations."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Terraform Destroy
         if: inputs.action == 'destroy'

@@ -53,6 +53,38 @@ variable "subnet_settings" {
   }
 }
 
+variable "runner_settings" {
+  description = "Private GitHub Actions runner configuration, or the shared runner egress IP reference for an AKS environment."
+  type = object({
+    create                = bool
+    name                  = string
+    resource_group_name   = string
+    public_ip_name        = string
+    virtual_network_name  = string
+    subnet_address_prefix = string
+    vm_size               = string
+    admin_username        = string
+    admin_ssh_public_key  = string
+  })
+  default = null
+
+  validation {
+    condition = var.runner_settings == null ? true : (
+      length(trimspace(var.runner_settings.resource_group_name)) > 0 &&
+      length(trimspace(var.runner_settings.public_ip_name)) > 0 &&
+      (var.runner_settings.create ? (
+        length(trimspace(var.runner_settings.name)) > 0 &&
+        length(trimspace(var.runner_settings.virtual_network_name)) > 0 &&
+        can(cidrnetmask(var.runner_settings.subnet_address_prefix)) &&
+        length(trimspace(var.runner_settings.vm_size)) > 0 &&
+        length(trimspace(var.runner_settings.admin_username)) > 0 &&
+        can(regex("^(ssh-ed25519|ssh-rsa) ", trimspace(var.runner_settings.admin_ssh_public_key)))
+      ) : true)
+    )
+    error_message = "Runner egress lookup requires a resource group and public IP name; creating the runner also requires its VNet, valid subnet CIDR, VM settings, username, and SSH public key."
+  }
+}
+
 variable "aks_settings" {
   description = "Optional AKS cluster, node pools, API access ranges, and admin principal."
   type = object({

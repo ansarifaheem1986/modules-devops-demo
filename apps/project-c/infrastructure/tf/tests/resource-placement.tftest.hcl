@@ -4,6 +4,12 @@ mock_provider "azurerm" {
       tenant_id = "00000000-0000-0000-0000-000000000000"
     }
   }
+
+  mock_data "azurerm_public_ip" {
+    defaults = {
+      ip_address = "203.0.113.20"
+    }
+  }
 }
 
 run "all_dev_project_resources_use_dev_resource_group" {
@@ -37,6 +43,18 @@ run "all_dev_project_resources_use_dev_resource_group" {
       virtual_network_address_space = ["10.0.0.0/8"]
       address_prefixes              = ["10.0.0.0/16"]
       network_security_group_name   = "projectc-dev-aks-nsg"
+    }
+
+    runner_settings = {
+      create                = false
+      name                  = ""
+      resource_group_name   = "IACC-ProjectC-dev-rg-01"
+      public_ip_name        = "projectc-gh-runner-nat-pip"
+      virtual_network_name  = ""
+      subnet_address_prefix = ""
+      vm_size               = ""
+      admin_username        = ""
+      admin_ssh_public_key  = ""
     }
 
     aks_settings = {
@@ -79,5 +97,10 @@ run "all_dev_project_resources_use_dev_resource_group" {
       output.aks_control_plane_identity_resource_group_name == output.resource_group_name
     )
     error_message = "The dev AKS cluster and its control-plane identity must be placed in IACC-ProjectC-dev-rg-01."
+  }
+
+  assert {
+    condition     = contains(output.aks_api_server_authorized_ip_ranges, "203.0.113.20/32")
+    error_message = "The shared runner NAT egress IP must be included in the public AKS API allowlist."
   }
 }

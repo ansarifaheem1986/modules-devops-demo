@@ -1,0 +1,15 @@
+#cloud-config
+package_update: true
+packages:
+  - ca-certificates
+  - curl
+  - docker.io
+  - git
+  - jq
+  - tar
+  - unzip
+runcmd:
+  - [bash, -lc, "curl --fail --silent --show-error --location https://aka.ms/InstallAzureCLIDeb | bash"]
+  - [bash, -lc, "az aks install-cli --install-location /usr/local/bin/kubectl --kubelogin-install-location /usr/local/bin/kubelogin"]
+  - [bash, -lc, "systemctl enable --now docker"]
+  - [bash, -lc, "usermod -aG docker ${admin_username}"]
