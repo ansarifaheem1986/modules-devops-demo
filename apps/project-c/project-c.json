@@ -38,12 +38,12 @@
         ],
         "system_node_pool": {
           "name": "system",
-          "vm_size": "Standard_D2s_v5",
+          "vm_size": "Standard_D2s_v4",
           "node_count": 1
         },
         "user_node_pool": {
           "name": "user",
-          "vm_size": "Standard_D2s_v5",
+          "vm_size": "Standard_D2s_v4",
           "node_count": 1
         }
       }

@@ -134,9 +134,14 @@ event and the workflow's authenticated principal. Do not change the module to
 grant Network Contributor to the deployment principal: the required subnet
 assignment is for the AKS control-plane identity.
 
-AKS runs two one-node pools in each of three environments, so confirm the
-compute cost for six `Standard_D2s_v5` nodes plus the Azure-managed public
-Gateway load balancers before applying.
+The dev system and user pools use `Standard_D2s_v4` because East US currently
+has no `standardDSv5Family` vCPU quota in the configured subscription. Azure
+reported `standardDSv4Family` with 10 vCPUs available when checked. Stage and
+prod remain configured for `Standard_D2s_v5`; request enough East US DSv5 quota
+before deploying those environments, or choose another approved VM size with
+available quota. Recheck quotas and regional SKU availability before applying.
+Review the compute and Azure-managed public Gateway load balancer costs for
+each environment.
 
 The configuration carries forward the subscription ID and `eastus` region from
 the Project B template. Confirm these are correct for Project C before running
