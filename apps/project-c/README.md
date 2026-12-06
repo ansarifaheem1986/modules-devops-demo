@@ -88,22 +88,51 @@ Access Control Administrator** at the Project C resource-group scope (rather
 than Owner at subscription scope). For dev, the scope is
 `/subscriptions/<subscription-id>/resourceGroups/IACC-ProjectC-dev-rg-01`.
 Repeat for the stage and prod resource groups if those environments will also
-be deployed. For example, an administrator with permission to grant roles can
-run:
+be deployed. In the reported failure, the GitHub Actions service principal's
+object ID is `d3375ec1-05f4-472c-bdfa-e86a3777099a`. An Azure administrator
+should run the following after signing in to the correct subscription:
 
 ```bash
+SUBSCRIPTION_ID="$(jq -r '.environments.dev.subscription_id' apps/project-c/project-c.json)"
+DEV_RESOURCE_GROUP="IACC-ProjectC-dev-rg-01"
+DEPLOYMENT_SP_OBJECT_ID="d3375ec1-05f4-472c-bdfa-e86a3777099a"
+SCOPE="/subscriptions/${SUBSCRIPTION_ID}/resourceGroups/${DEV_RESOURCE_GROUP}"
+
 az role assignment create \
-  --assignee-object-id <github-actions-service-principal-object-id> \
+  --assignee-object-id "$DEPLOYMENT_SP_OBJECT_ID" \
   --assignee-principal-type ServicePrincipal \
   --role "Role Based Access Control Administrator" \
-  --scope "/subscriptions/<subscription-id>/resourceGroups/IACC-ProjectC-dev-rg-01"
+  --scope "$SCOPE"
+
+az role assignment list \
+  --assignee "$DEPLOYMENT_SP_OBJECT_ID" \
+  --scope "$SCOPE" \
+  --include-inherited \
+  --all \
+  --query "[?roleDefinitionName=='Role Based Access Control Administrator'].{role:roleDefinitionName,scope:scope}" \
+  --output table
 ```
 
-The GitHub Actions service principal object ID is the `client` principal's
-object ID shown in the Azure authorization error (not the application/client
-ID). Re-run the workflow after the role assignment has propagated. Running the
-local ingress setup script also requires permission to update the selected AKS
+Use the **service principal object ID** shown as `object id` in the Azure
+authorization error, not the application/client ID. Confirm the verification
+command shows the role on the Project C dev resource-group scope, wait for
+Azure RBAC propagation, then generate and review a **new Terraform plan**
+before applying. If the role is already listed but the 403 persists, check
+that the workflow is authenticating as this same object ID and that the grant
+has no restrictive condition preventing role assignments. Running the local
+ingress setup script also requires permission to update the selected AKS
 resource.
+
+The current Azure role-assignment listing shows this deployment service
+principal has a subscription-level **Owner** assignment with an ABAC condition,
+not an unrestricted Owner grant. That condition restricts assigning or
+deleting the Owner, User Access Administrator, and Role Based Access Control
+Administrator roles. The failed operation requests **Network Contributor**,
+which is not one of those listed role IDs; if the same 403 continues, have an
+Azure administrator inspect the failed `Microsoft.Authorization/roleAssignments/write`
+event and the workflow's authenticated principal. Do not change the module to
+grant Network Contributor to the deployment principal: the required subnet
+assignment is for the AKS control-plane identity.
 
 AKS runs two one-node pools in each of three environments, so confirm the
 compute cost for six `Standard_D2s_v5` nodes plus the Azure-managed public
