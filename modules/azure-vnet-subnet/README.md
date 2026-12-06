@@ -15,11 +15,16 @@ to destroy them while this lifecycle guard remains in the configuration.
 | `virtual_network_name` | string | required |
 | `virtual_network_creation` | object with `location`, `address_space` list(string), and `tags` map(string), or null | null (lookup only) |
 | `creation` | object with `address_prefixes` list(string), or null | null (lookup only) |
+| `network_security_group` | object with `name`, or null | null (no NSG managed) |
 
 Creating a VNet requires a location and one or more non-empty address spaces.
 Creating a subnet requires one or more non-empty address prefixes. The resource
 group must already exist. When `virtual_network_creation` is omitted, the
 module looks up the existing VNet by name and resource group during planning.
+When `network_security_group` is set, the module creates and associates an NSG
+that permits Azure Load Balancer probes, virtual-network traffic, and inbound
+HTTP/HTTPS from the Internet. Default outbound rules remain enabled for AKS
+control-plane and image-pull dependencies.
 
 ## Outputs
 
@@ -32,6 +37,8 @@ module looks up the existing VNet by name and resource group during planning.
 | `virtual_network_id` | ID of the existing or managed parent VNet. |
 | `virtual_network_name` | Name of the existing or managed parent VNet. |
 | `virtual_network_address_space` | Address spaces configured on the parent VNet. |
+| `network_security_group_id` | Managed NSG ID, or null when NSG management is disabled. |
+| `network_security_group_name` | Managed NSG name, or null when NSG management is disabled. |
 
 ## Example: create a VNet and subnet
 
@@ -49,6 +56,9 @@ module "app_subnet" {
   }
   creation = {
     address_prefixes = ["10.0.0.0/16"]
+  }
+  network_security_group = {
+    name = "project-c-dev-aks-nsg"
   }
 }
 ```

@@ -32,3 +32,13 @@ output "virtual_network_address_space" {
   description = "Address spaces configured on the existing or managed parent virtual network."
   value       = var.virtual_network_creation == null ? data.azurerm_virtual_network.parent[0].address_space : azurerm_virtual_network.managed[0].address_space
 }
+
+output "network_security_group_id" {
+  description = "ID of the subnet's managed NSG, or null when NSG management is disabled."
+  value       = try(azurerm_network_security_group.managed[0].id, null)
+}
+
+output "network_security_group_name" {
+  description = "Name of the subnet's managed NSG, or null when NSG management is disabled."
+  value       = try(azurerm_network_security_group.managed[0].name, null)
+}

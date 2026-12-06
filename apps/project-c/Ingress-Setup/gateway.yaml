@@ -1,0 +1,51 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: project-c-gateway
+  namespace: ingress-demo
+spec:
+  gatewayClassName: approuting-istio
+  listeners:
+    - name: http
+      port: 80
+      protocol: HTTP
+      allowedRoutes:
+        namespaces:
+          from: Same
+    # HTTPS option:
+    # 1. Create a TLS secret in ingress-demo:
+    #    kubectl create secret tls app-tls -n ingress-demo \
+    #      --cert=path/to/tls.crt --key=path/to/tls.key
+    # 2. Replace this comment with the HTTPS listener and set your DNS hostname:
+    # - name: https
+    #   hostname: app.example.com
+    #   port: 443
+    #   protocol: HTTPS
+    #   tls:
+    #     mode: Terminate
+    #     certificateRefs:
+    #       - kind: Secret
+    #         name: app-tls
+    #   allowedRoutes:
+    #     namespaces:
+    #       from: Same
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: sample-web
+  namespace: ingress-demo
+spec:
+  parentRefs:
+    - name: project-c-gateway
+  # For HTTPS, set hostnames to the same hostname as the HTTPS listener:
+  # hostnames:
+  #   - app.example.com
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: sample-web
+          port: 80

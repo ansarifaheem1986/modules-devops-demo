@@ -2,7 +2,10 @@
 
 Creates an Azure Kubernetes Service (AKS) cluster with a Linux system node pool
 and a separate Linux user node pool. The resource group must already exist.
-The cluster uses a system-assigned managed identity and Azure CNI networking.
+The cluster uses a user-assigned control-plane identity, Azure CNI Overlay, and
+Microsoft Entra authentication with Azure RBAC. The control-plane identity gets
+Network Contributor on the provided node subnet; the configured Entra principal
+gets the Azure Kubernetes Service Cluster User and RBAC Cluster Admin roles.
 
 ## Inputs
 
@@ -15,6 +18,9 @@ The cluster uses a system-assigned managed identity and Azure CNI networking.
 | `kubernetes_version` | string or null | null (Azure default) |
 | `system_node_pool` | object with `name`, `vm_size`, `node_count` | required |
 | `user_node_pool` | object with `name`, `vm_size`, `node_count` | required |
+| `subnet_id` | string | required |
+| `api_server_authorized_ip_ranges` | list(string) | required |
+| `admin_principal_object_id` | Entra object ID (GUID) | required |
 | `tags` | map(string) | `{}` |
 
 Pool names must be 1-12 lowercase letters or numbers and start with a letter.
@@ -43,16 +49,30 @@ module "aks" {
     node_count = 1
   }
 
+  subnet_id = module.subnet.id
+  api_server_authorized_ip_ranges = ["203.0.113.10/32"]
+  admin_principal_object_id       = "00000000-0000-0000-0000-000000000000"
+
   tags = {
     application = "devops-demo"
   }
 }
 ```
 
-The cluster's default pool is configured as a Linux `System` pool; the
-additional pool is configured as a Linux `User` pool. Choose a VM size available
-for AKS in the target Azure region. Running AKS incurs ongoing control-plane and
-compute costs; inspect and approve the real Terraform plan before applying.
+The cluster's default pool is configured with Ubuntu Linux as a `System` pool;
+the additional pool is Linux `User`. Nodes use Azure CNI Overlay with pod and
+service CIDRs `172.16.0.0/16` and `172.20.0.0/16`; ensure these ranges do not
+overlap the VNet or networks connected to it. The public Kubernetes API is
+restricted to the supplied authorized ranges. Run `az aks get-credentials`,
+then `kubelogin convert-kubeconfig -l azurecli`, and use `kubectl`; access is
+granted by the cluster-admin role assignment after Azure RBAC propagation.
+Local Kubernetes accounts are disabled so access uses Microsoft Entra
+authentication. The identity running Terraform must be permitted to create the
+Network Contributor and AKS RBAC Cluster Admin role assignments at their
+respective scopes.
+Choose a VM size available for AKS in the target Azure region. Running AKS
+incurs ongoing control-plane and compute costs; inspect and approve the real
+Terraform plan before applying.
 
 ## Validation
 

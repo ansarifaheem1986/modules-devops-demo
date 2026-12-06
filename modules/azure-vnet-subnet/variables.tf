@@ -62,3 +62,19 @@ variable "creation" {
     error_message = "Creating a subnet requires at least one non-empty address prefix."
   }
 }
+
+variable "network_security_group" {
+  description = "Optional network security group to create and associate with the subnet."
+  type = object({
+    name = string
+  })
+  default = null
+
+  validation {
+    condition = var.network_security_group == null ? true : (
+      var.creation != null &&
+      length(trimspace(var.network_security_group.name)) > 0
+    )
+    error_message = "A created subnet and a non-empty network security group name are required when NSG management is enabled."
+  }
+}

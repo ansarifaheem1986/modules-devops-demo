@@ -2,20 +2,22 @@
 
 Project C manages one Azure resource group per environment by reusing the shared
 `modules/azure-resource-group` module. The **dev**, **stage**, and **prod**
-environments each create a VNet and subnet through
-`modules/azure-vnet-subnet`. QA is intentionally not configured.
+environments each create a VNet, subnet, AKS cluster, and Linux system/user
+node pools. The subnet module also creates and associates the NSG used by AKS.
+QA is intentionally not configured.
 
 ## Files and responsibilities
 
 | File | Purpose |
 |---|---|
-| `project-c.json` | Per-environment subscription, resource-group, VNet, subnet, location, and tag settings used by the deploy workflow. |
+| `project-c.json` | Per-environment subscription, resource-group, VNet, subnet, NSG, AKS, node-pool, and API allowlist settings used by the deploy workflow. |
 | `project-c.example.json` | Starter configuration with a placeholder subscription ID. |
-| `infrastructure/tf/main.tf` | Calls the shared resource-group module for each configured group and creates each environment's VNet and subnet when subnet settings are supplied. |
-| `infrastructure/tf/variables.tf` | Restricts environments to dev/stage/prod and validates Project C group, VNet, and subnet inputs. |
+| `infrastructure/tf/main.tf` | Creates each environment's VNet/subnet/NSG and AKS cluster in the matching resource group. |
+| `infrastructure/tf/variables.tf` | Restricts environments to dev/stage/prod and validates Project C group, network, and AKS inputs. |
 | `infrastructure/tf/versions.tf` | Pins Terraform/AzureRM and configures the Azure Storage backend. |
-| `infrastructure/tf/outputs.tf` | Exposes the default resource-group, VNet, and subnet details. |
-| `infrastructure/tf/tests/network.tftest.hcl` | Tests that each environment's VNet and subnet use the matching resource group, with a mocked provider. |
+| `infrastructure/tf/outputs.tf` | Exposes resource-group, VNet, subnet, NSG, AKS, and cluster-admin role-assignment details. |
+| `infrastructure/tf/tests/` | Mocked tests cover AKS and environment-specific network wiring. |
+| `Ingress-Setup/` | AKS managed Gateway API setup, sample HTTP application, and public Gateway/HTTPRoute manifests. |
 | `.github/workflows/terraform-deploy.yml` | Plans, uploads/downloads a saved plan, applies it, or destroys Project C's selected environment. |
 | `.github/workflows/terraform-ci.yml` | Formats, initializes, tests, and validates Project C. |
 
@@ -31,17 +33,48 @@ deploy workflow fails early if that mapping is missing.
 | stage | `IACC-ProjectC-stage-rg-01` | `project-c-stage.tfstate` |
 | prod | `IACC-ProjectC-prod-rg-01` | `project-c-prod.tfstate` |
 
-Each environment creates its VNet and subnet in its matching resource group:
+Each environment creates its VNet, subnet, NSG, and AKS cluster in its matching
+resource group:
 
-| Environment | VNet | VNet address space | Subnet | Subnet prefix |
+| Environment | VNet | Subnet | NSG | AKS |
 |---|---|---|---|---|
-| dev | `projectc-vnet-01` | `10.0.0.0/8` | `projectc-subnet-01` | `10.0.0.0/16` |
-| stage | `projectc-vnet-stage-01` | `10.0.0.0/8` | `projectc-subnet-stage-01` | `10.0.0.0/16` |
-| prod | `projectc-vnet-prod-01` | `10.0.0.0/8` | `projectc-subnet-prod-01` | `10.0.0.0/16` |
+| dev | `projectc-vnet-01` | `projectc-subnet-01` | `projectc-dev-aks-nsg` | `projectc-dev-aks-01` |
+| stage | `projectc-vnet-stage-01` | `projectc-subnet-stage-01` | `projectc-stage-aks-nsg` | `projectc-stage-aks-01` |
+| prod | `projectc-vnet-prod-01` | `projectc-subnet-prod-01` | `projectc-prod-aks-nsg` | `projectc-prod-aks-01` |
 
 These environments intentionally use overlapping address spaces. Keep their
 VNets isolated; do not peer them or route traffic between them unless their
 address plans are changed to non-overlapping ranges.
+
+All clusters use one Ubuntu Linux system node and one Linux user node, each
+`Standard_D2s_v5`. The API endpoint is public but restricted to
+`68.201.190.123/32`. Microsoft Entra ID is enabled with Azure RBAC, and the
+principal configured by object ID
+`da45dc58-166f-4dde-a109-775375cf65c3` receives the **Azure Kubernetes Service
+Cluster User** and **Azure Kubernetes Service RBAC Cluster Admin** roles on
+every cluster. The Cluster User role permits `az aks get-credentials`; the
+Cluster Admin role provides full Kubernetes authorization. From that laptop, use
+`az aks get-credentials`, `kubelogin convert-kubeconfig -l azurecli`, then
+`kubectl`. Update the API CIDR if the laptop's public IP changes.
+
+The subnet NSG explicitly permits Azure Load Balancer probes and virtual
+network traffic, and allows public inbound TCP 80/443 for Gateway ingress.
+Default outbound rules remain enabled for AKS control-plane and image-pull
+dependencies. The Kubernetes API uses a separate IP allowlist.
+
+The Gateway controller provisions a public IP for its external Gateway. The
+test Gateway accepts public HTTP. See [Ingress-Setup](./Ingress-Setup/README.md)
+for feature enablement, test manifests, endpoint discovery, and cleanup. Use
+TLS and a reviewed, restricted design before exposing production workloads.
+
+The GitHub Actions identity used for Terraform must be authorized to create
+role assignments for Network Contributor on the AKS subnet and Azure Kubernetes
+Service RBAC Cluster Admin on each cluster. Running the local ingress setup
+script also requires permission to update the selected AKS resource.
+
+AKS runs two one-node pools in each of three environments, so confirm the
+compute cost for six `Standard_D2s_v5` nodes plus the Azure-managed public
+Gateway load balancers before applying.
 
 The configuration carries forward the subscription ID and `eastus` region from
 the Project B template. Confirm these are correct for Project C before running
@@ -64,14 +97,19 @@ JSON files.
 6. **Connected deployment:** the workflow reads Project C's JSON, runs from
    Project C's Terraform root, uses `project-c-<environment>.tfstate`, and
    stores/downloads plan artifacts from Project C's directory.
-7. **Added CI coverage:** formatting, initialization, mocked Terraform tests,
-   and the app-validation matrix include Project C's dev, stage, and prod networks.
+7. **Added CI coverage:** formatting, initialization, and mocked Terraform
+   tests cover Project C network and AKS integration.
 8. **Added managed network creation:** Project C supplies VNet address spaces
-   to the subnet module, which creates the VNet before its subnet in each
-   environment. The Terraform outputs expose both resources.
-9. **Validated locally:** formatting, JSON checks, backend-free initialization,
-   Terraform validation, and module tests are run as described below. A real
-   cloud plan was not run as part of this implementation.
+   to the subnet module, which creates the VNet before its subnet and associated
+   NSG in each environment.
+9. **Added AKS and owner access:** each environment uses the AKS module with
+   Linux system/user pools, Azure RBAC Cluster Admin assignment, and the
+   laptop-IP-restricted public API endpoint.
+10. **Added test ingress:** `Ingress-Setup/` enables the AKS-managed Gateway API
+   and deploys a public HTTP test route.
+11. **Validated locally:** formatting, JSON checks, backend-free initialization,
+   Terraform validation, and mocked tests are run as described below. No real
+   Azure plan or apply was run.
 
 ## Local checks
 

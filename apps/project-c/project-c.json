@@ -21,12 +21,31 @@
       "subnet": {
         "name": "projectc-subnet-01",
         "virtual_network_name": "projectc-vnet-01",
+        "network_security_group_name": "projectc-dev-aks-nsg",
         "virtual_network_address_space": [
           "10.0.0.0/8"
         ],
         "address_prefixes": [
           "10.0.0.0/16"
         ]
+      },
+      "aks": {
+        "name": "projectc-dev-aks-01",
+        "dns_prefix": "projectc-dev-aks",
+        "admin_principal_object_id": "da45dc58-166f-4dde-a109-775375cf65c3",
+        "api_server_authorized_ranges": [
+          "68.201.190.123/32"
+        ],
+        "system_node_pool": {
+          "name": "system",
+          "vm_size": "Standard_D2s_v5",
+          "node_count": 1
+        },
+        "user_node_pool": {
+          "name": "user",
+          "vm_size": "Standard_D2s_v5",
+          "node_count": 1
+        }
       }
     },
     "stage": {
@@ -44,12 +63,31 @@
       "subnet": {
         "name": "projectc-subnet-stage-01",
         "virtual_network_name": "projectc-vnet-stage-01",
+        "network_security_group_name": "projectc-stage-aks-nsg",
         "virtual_network_address_space": [
           "10.0.0.0/8"
         ],
         "address_prefixes": [
           "10.0.0.0/16"
         ]
+      },
+      "aks": {
+        "name": "projectc-stage-aks-01",
+        "dns_prefix": "projectc-stage-aks",
+        "admin_principal_object_id": "da45dc58-166f-4dde-a109-775375cf65c3",
+        "api_server_authorized_ranges": [
+          "68.201.190.123/32"
+        ],
+        "system_node_pool": {
+          "name": "system",
+          "vm_size": "Standard_D2s_v5",
+          "node_count": 1
+        },
+        "user_node_pool": {
+          "name": "user",
+          "vm_size": "Standard_D2s_v5",
+          "node_count": 1
+        }
       }
     },
     "prod": {
@@ -67,12 +105,31 @@
       "subnet": {
         "name": "projectc-subnet-prod-01",
         "virtual_network_name": "projectc-vnet-prod-01",
+        "network_security_group_name": "projectc-prod-aks-nsg",
         "virtual_network_address_space": [
           "10.0.0.0/8"
         ],
         "address_prefixes": [
           "10.0.0.0/16"
         ]
+      },
+      "aks": {
+        "name": "projectc-prod-aks-01",
+        "dns_prefix": "projectc-prod-aks",
+        "admin_principal_object_id": "da45dc58-166f-4dde-a109-775375cf65c3",
+        "api_server_authorized_ranges": [
+          "68.201.190.123/32"
+        ],
+        "system_node_pool": {
+          "name": "system",
+          "vm_size": "Standard_D2s_v5",
+          "node_count": 1
+        },
+        "user_node_pool": {
+          "name": "user",
+          "vm_size": "Standard_D2s_v5",
+          "node_count": 1
+        }
       }
     }
   }

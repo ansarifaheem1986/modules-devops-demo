@@ -47,3 +47,38 @@ output "virtual_network_address_space" {
   description = "Created virtual network address space, or null when no subnet is configured."
   value       = try(module.subnet[0].virtual_network_address_space, null)
 }
+
+output "network_security_group_id" {
+  description = "AKS subnet NSG ID, or null when no subnet is configured."
+  value       = try(module.subnet[0].network_security_group_id, null)
+}
+
+output "network_security_group_name" {
+  description = "AKS subnet NSG name, or null when no subnet is configured."
+  value       = try(module.subnet[0].network_security_group_name, null)
+}
+
+output "aks_id" {
+  description = "AKS cluster ID, or null when AKS is not configured."
+  value       = try(module.aks[0].id, null)
+}
+
+output "aks_name" {
+  description = "AKS cluster name, or null when AKS is not configured."
+  value       = try(module.aks[0].name, null)
+}
+
+output "aks_resource_group_name" {
+  description = "Resource group containing AKS, or null when AKS is not configured."
+  value       = try(module.aks[0].resource_group_name, null)
+}
+
+output "aks_cluster_admin_role_assignment_id" {
+  description = "AKS cluster-admin role assignment ID, or null when AKS is not configured."
+  value       = try(module.aks[0].kubernetes_cluster_admin_role_assignment_id, null)
+}
+
+output "aks_cluster_user_role_assignment_id" {
+  description = "AKS cluster-user role assignment ID, or null when AKS is not configured."
+  value       = try(module.aks[0].kubernetes_cluster_user_role_assignment_id, null)
+}

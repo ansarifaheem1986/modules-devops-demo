@@ -42,3 +42,18 @@ output "user_node_pool_os_type" {
   description = "Operating system type of the user node pool."
   value       = azurerm_kubernetes_cluster_node_pool.user.os_type
 }
+
+output "kubernetes_cluster_admin_role_assignment_id" {
+  description = "Role assignment granting the configured Entra principal AKS cluster-admin permissions."
+  value       = azurerm_role_assignment.cluster_admin.id
+}
+
+output "kubernetes_cluster_user_role_assignment_id" {
+  description = "Role assignment allowing the configured Entra principal to retrieve user kubeconfig credentials."
+  value       = azurerm_role_assignment.cluster_user.id
+}
+
+output "api_server_authorized_ip_ranges" {
+  description = "CIDR ranges allowed to connect to the public Kubernetes API."
+  value       = azurerm_kubernetes_cluster.main.api_server_access_profile[0].authorized_ip_ranges
+}

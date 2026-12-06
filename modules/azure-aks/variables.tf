@@ -87,3 +87,36 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "subnet_id" {
+  description = "Existing subnet ID used by AKS nodes."
+  type        = string
+
+  validation {
+    condition     = length(trimspace(var.subnet_id)) > 0
+    error_message = "An AKS node subnet ID is required."
+  }
+}
+
+variable "api_server_authorized_ip_ranges" {
+  description = "CIDR ranges allowed to reach the public Kubernetes API endpoint."
+  type        = list(string)
+
+  validation {
+    condition = (
+      length(var.api_server_authorized_ip_ranges) > 0 &&
+      alltrue([for cidr in var.api_server_authorized_ip_ranges : can(cidrhost(cidr, 0))])
+    )
+    error_message = "Provide at least one valid CIDR range for Kubernetes API access."
+  }
+}
+
+variable "admin_principal_object_id" {
+  description = "Microsoft Entra user or group object ID granted AKS RBAC Cluster Admin."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", var.admin_principal_object_id))
+    error_message = "The cluster-admin principal must be a Microsoft Entra object ID in GUID format."
+  }
+}
