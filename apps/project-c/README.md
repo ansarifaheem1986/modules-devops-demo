@@ -370,3 +370,61 @@ environment-specific plan, and run `setup.sh stage` or `setup.sh prod` after a
 successful apply. Do not deploy prod without reviewing its plan. The Terraform
 tests use mock providers and do not create Azure resources; confirm live
 deployment through the workflow and Azure resource inventory.
+
+
+
+================================================================================
+
+
+SUBSCRIPTION_ID="ca96aa9c-57ea-4595-972b-15cf344b72e3"
+DEV_RESOURCE_GROUP="IACC-ProjectC-dev-rg-01"
+DEPLOYMENT_SP_OBJECT_ID="d3375ec1-05f4-472c-bdfa-e86a3777099a"
+SCOPE="/subscriptions/${SUBSCRIPTION_ID}/resourceGroups/${DEV_RESOURCE_GROUP}"
+
+az account set --subscription "$SUBSCRIPTION_ID"
+
+az ad sp show \
+  --id "$DEPLOYMENT_SP_OBJECT_ID" \
+  --query '{objectId:id,appId:appId,displayName:displayName}' \
+  --output json
+
+az role assignment create \
+  --assignee-object-id "$DEPLOYMENT_SP_OBJECT_ID" \
+  --assignee-principal-type ServicePrincipal \
+  --role "Role Based Access Control Administrator" \
+  --scope "$SCOPE"
+
+
+  az role assignment list \
+  --assignee "$DEPLOYMENT_SP_OBJECT_ID" \
+  --scope "$SCOPE" \
+  --include-inherited \
+  --query "[?roleDefinitionName=='Role Based Access Control Administrator'].{role:roleDefinitionName,scope:scope}" \
+  --output table
+
+
+  az account set --subscription ca96aa9c-57ea-4595-972b-15cf344b72e3
+
+az provider show \
+  --namespace Microsoft.ContainerService \
+  --query registrationState \
+  --output tsv
+
+az provider register --namespace Microsoft.ContainerService
+
+az provider show \
+  --namespace Microsoft.ContainerService \
+  --query registrationState \
+  --output tsv
+
+  az provider show \
+  --namespace Microsoft.ContainerService \
+  --query registrationState \
+  --output tsv
+
+  az provider show --namespace Microsoft.ContainerService --query registrationState --output tsv
+Registered
+
+Run a new Project C dev Terraform plan.
+Review it to confirm it targets the expected resources and resource group.
+Apply that exact plan.
