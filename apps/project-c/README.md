@@ -205,6 +205,65 @@ terraform -chdir=apps/project-c/infrastructure/tf test -no-color
 
 ## Deployment
 
+### Start here: clone the repository and prepare access
+
+The examples below deploy **dev**. You can clone the public repository directly;
+a fork is optional. If you use a fork, configure the GitHub secrets and
+environment settings in that fork and replace the repository name in `gh`
+commands with your fork's `OWNER/REPOSITORY`.
+
+To use the upstream repository directly:
+
+```bash
+git clone --branch project-c --single-branch \
+  https://github.com/ansarifaheem1986/modules-devops-demo.git
+cd modules-devops-demo
+git status --short --branch
+gh auth status
+```
+
+To work from a fork, first fork `ansarifaheem1986/modules-devops-demo` on
+GitHub, then clone the `project-c` branch from your fork:
+
+```bash
+git clone --branch project-c --single-branch \
+  https://github.com/<YOUR_GITHUB_USERNAME>/modules-devops-demo.git
+cd modules-devops-demo
+git status --short --branch
+gh auth status
+```
+
+For an existing checkout, update the deployment branch before running the
+steps below:
+
+```bash
+git switch project-c
+git pull --ff-only origin project-c
+```
+
+Install and authenticate the tools needed for the local AKS checks and Gateway
+setup: Azure CLI **2.86.0 or later**, `kubectl`, `kubelogin`, `jq`, `gh`, and
+`curl`. Terraform runs on the GitHub-hosted runner for the plan/apply workflow;
+local Terraform is optional unless you want to run the checks in [Local
+checks](#local-checks).
+
+Before dispatching workflows, configure GitHub **Settings → Environments →
+dev** in `ansarifaheem1986/modules-devops-demo`:
+
+| Type | Name | Value / purpose |
+|---|---|---|
+| Secret | `AZURE_CLIENT_ID` | Azure service principal application/client ID. |
+| Secret | `AZURE_CLIENT_SECRET` | Credential for that service principal. |
+| Secret | `AZURE_TENANT_ID` | Microsoft Entra tenant ID. |
+| Secret | `AZURE_SUBSCRIPTION_ID` | Project C Azure subscription ID. |
+| Secret | `AZURE_CREDENTIALS` | Service-principal JSON for `azure/login@v2`; the same identity and subscription as the secrets above. |
+| Variable | `AKS_RESOURCE_GROUP` | `IACC-ProjectC-dev-rg-01`. |
+| Variable | `AKS_CLUSTER_NAME` | `projectc-dev-aks-01`. |
+
+Use the required Azure permissions described below; Terraform and the deploy
+workflow authenticate as this service principal. Keep credentials in GitHub
+Actions secrets only, never in the JSON configuration or committed files.
+
 ### Console steps for dev
 
 Run these commands from the repository root on branch `project-c`. Terraform
@@ -538,19 +597,16 @@ secrets because its existing CI workflow needs them to publish images:
 
 | Secret | Value |
 |---|---|
-| `DOCKERHUB_USERNAME` | Docker Hub account that owns the public image repository. |
+| `DOCKERHUB_USERNAME` | `tausifplanomasjid`, matching the image repository currently configured in the Project C deploy workflow. |
 | `DOCKERHUB_TOKEN` | Docker Hub access token with permission to push the image. |
 
-In the **modules-devops-demo** deployment repository, configure:
+The Project C deploy workflow currently uses the public image repository
+`tausifplanomasjid/spring-boot-devops-demo` directly; it does not read a
+`SPRING_BOOT_IMAGE_REPOSITORY` variable. The Docker Hub username secret in the
+source repository must therefore be `tausifplanomasjid`, and that repository
+must remain public for the cluster's anonymous image pull.
 
-**Repository variable**
-
-| Variable | Example value |
-|---|---|
-| `SPRING_BOOT_IMAGE_REPOSITORY` | `<dockerhub-username>/spring-boot-devops-demo` (repository name only; no tag). It must match the Docker Hub username/repository used by the source CI workflow and be public for anonymous pulls. |
-
-**GitHub Environment variables** (Settings → Environments). Create `dev`,
-`stage`, and `prod` environments as needed:
+The GitHub Environment variables for each environment are:
 
 | Environment | `AKS_RESOURCE_GROUP` | `AKS_CLUSTER_NAME` |
 |---|---|---|
@@ -624,14 +680,36 @@ the image is public.
 1. Push or merge the application source to `main`, or manually run its
    **Spring Boot CI/CD** workflow in the source repository. Wait for the
    workflow to finish successfully; it must publish both `latest` and the
-   source commit SHA image tags.
-2. Resolve the full source commit SHA. For the latest commit on `main`:
+   source commit SHA image tags. See the [Spring Boot Actions
+   runs](https://github.com/ansarifaheem1986/spring-boot-devops-demo/actions)
+   and confirm the successful run's `build` job includes the Docker build/push
+   step.
+2. Select the commit SHA from the most recent successful CI run, not simply
+   the latest commit if that commit's workflow failed:
 
    ```bash
-   IMAGE_TAG="$(gh api repos/ansarifaheem1986/spring-boot-devops-demo/commits/main --jq .sha)"
+   gh run list \
+     --repo ansarifaheem1986/spring-boot-devops-demo \
+     --workflow ci.yml \
+     --branch main \
+     --status success \
+     --limit 1 \
+     --json databaseId,headSha,url
+
+   IMAGE_TAG="$(gh run list \
+     --repo ansarifaheem1986/spring-boot-devops-demo \
+     --workflow ci.yml \
+     --branch main \
+     --status success \
+     --limit 1 \
+     --json headSha \
+     --jq '.[0].headSha')"
    printf 'Image tag: %s\n' "$IMAGE_TAG"
    ```
 
+   The workflow deploys `tausifplanomasjid/spring-boot-devops-demo:$IMAGE_TAG`
+   and checks that Docker Hub can serve the image anonymously before changing
+   the cluster.
 3. Before deploying, ensure the ingress Gateway exists in the `ingress-demo`
    namespace. If it has not been installed yet, follow
    [Ingress-Setup](./Ingress-Setup/README.md) and run its `setup.sh dev` step.
@@ -656,15 +734,31 @@ the image is public.
 
 5. Watch the run and confirm image preflight, AKS authentication, Helm upgrade,
    and rollout verification succeed. The workflow outputs the Gateway
-   endpoint. Verify the app directly:
+   endpoint. Set `GATEWAY_IP` to the address shown by the workflow or returned
+   by `kubectl`, then verify the resources and API responses:
 
    ```bash
+   GATEWAY_IP="$(kubectl get gateway project-c-gateway \
+     --namespace ingress-demo \
+     --output 'jsonpath={.status.addresses[0].value}')"
+   APP_URL="http://${GATEWAY_IP}"
+
    kubectl get deployment,service,httproute --namespace ingress-demo
    kubectl rollout status deployment/spring-boot-demo-dev-spring-boot-devops-demo \
      --namespace ingress-demo
-   curl -i http://<gateway-address>/
-   curl -i "http://<gateway-address>/welcome?name=ProjectC"
+   curl -i "$APP_URL/"
+   curl -i "$APP_URL/welcome?name=ProjectC"
+   curl -i "$APP_URL/actuator/health"
+   curl -i "$APP_URL/actuator/health/liveness"
+   curl -i "$APP_URL/actuator/health/readiness"
    ```
+
+   Expect HTTP `200` from `/`, `/welcome?name=ProjectC`, and the health
+   endpoints. The root and health endpoints return JSON; `/welcome` returns
+   `Welcome ProjectC`. The response also includes an `X-Request-Id` header.
+   If the Gateway address is empty, check `kubectl get gateway
+   project-c-gateway -n ingress-demo -o yaml` and wait for its address and
+   `Accepted`/`Programmed` conditions before retrying the URL.
 
 The deployment workflow can be manually triggered and uses GitHub Environment
 protection/approval rules if configured. A caller of the reusable workflow
@@ -673,15 +767,10 @@ secrets above, and provide matching repository/environment variables. The
 source image must be anonymously
 pullable: the workflow checks `docker manifest inspect` before changing the
 cluster and stops with an error if the repository/tag is private or missing.
-The source repo's existing Kubernetes manifest names
-`tausifaa/spring-boot-devops-demo`, but its CI uses the `DOCKERHUB_USERNAME`
-secret to construct the actual pushed repository. Set the deployment
-`SPRING_BOOT_IMAGE_REPOSITORY` variable to that actual repository; verify it is
-public in Docker Hub before running the deployment. An anonymous pull check of
-the manifest's current `tausifaa/spring-boot-devops-demo` name returned 401, so
-that candidate image may be private or may not match the repository actually
-pushed by CI. The workflow intentionally fails its public-image preflight
-until the correct public image repository and tag are configured.
+The deployment workflow hardcodes
+`tausifplanomasjid/spring-boot-devops-demo`. If the source CI's Docker Hub
+username or repository changes, update the workflow and this documentation
+together, and verify that the resulting image is public before deployment.
 
 The workflow supports stage and prod by selecting their GitHub environments
 and AKS variables. Those AKS clusters must already exist and be healthy, the
