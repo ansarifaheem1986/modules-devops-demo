@@ -365,15 +365,143 @@ state; ingress is enabled from your terminal after Terraform succeeds.
    This is an Azure-managed exception to Project C resource-group placement;
    Terraform-managed app resources remain in `IACC-ProjectC-dev-rg-01`.
 
-For stage or prod, select that environment instead of `dev`, review its
-environment-specific plan, and run `setup.sh stage` or `setup.sh prod` after a
-successful apply. Do not deploy prod without reviewing its plan. The Terraform
-tests use mock providers and do not create Azure resources; confirm live
-deployment through the workflow and Azure resource inventory.
+## After the successful dev deployment
+
+The Terraform apply completed successfully in GitHub Actions run
+[47672033466](https://github.com/ansarifaheem1986/modules-devops-demo/actions/runs/47672033466).
+The Terraform-managed dev resources are configured in
+`IACC-ProjectC-dev-rg-01`. The next steps are to connect to AKS, enable the
+managed Gateway API, deploy the sample route, and verify its public endpoint.
+
+### 1. Prepare Azure CLI and sign in
+
+The managed Gateway setup requires Azure CLI **2.86.0 or later**, plus
+`kubectl` and `kubelogin`. Check the installed version first. If installed
+through Homebrew, upgrade it with `brew upgrade azure-cli`; otherwise use
+`az upgrade`.
+
+```bash
+az version --query '"azure-cli"' --output tsv
+```
+
+If installed through Homebrew:
+
+```bash
+brew upgrade azure-cli
+```
+
+Otherwise:
+
+```bash
+az upgrade
+```
+
+Then sign in and select the Project C subscription:
+
+```bash
+az login
+az account set --subscription ca96aa9c-57ea-4595-972b-15cf344b72e3
+az account show --query '{subscription:id,name:name}' --output table
+```
+
+Confirm the selected subscription is the Project C subscription and the CLI
+version is at least 2.86.0 before running the ingress setup.
+
+### 2. Connect to the dev cluster
+
+```bash
+az aks show \
+  --resource-group IACC-ProjectC-dev-rg-01 \
+  --name projectc-dev-aks-01 \
+  --query '{name:name,state:provisioningState,resourceGroup:resourceGroup,nodeResourceGroup:nodeResourceGroup}' \
+  --output table
+
+az aks get-credentials \
+  --resource-group IACC-ProjectC-dev-rg-01 \
+  --name projectc-dev-aks-01 \
+  --overwrite-existing
+
+kubelogin convert-kubeconfig -l azurecli
+kubectl get nodes -o wide
+kubectl get pods --all-namespaces
+```
+
+The configured Entra principal must be the one used by `az login` and have
+received the AKS Cluster User and Cluster Admin role assignments. If
+authorization is denied immediately after the Terraform apply, wait for Azure
+RBAC propagation and retry.
+
+### 3. Enable managed ingress and deploy the sample app
+
+From the repository root on the `project-c` branch:
+
+```bash
+bash apps/project-c/Ingress-Setup/setup.sh dev
+```
+
+The script enables the AKS Application Routing Gateway API, retrieves cluster
+credentials, installs the sample nginx workload, creates the Gateway and
+HTTPRoute, then waits for and prints the HTTP endpoint. It will stop early if
+the Azure CLI version is below 2.86.0.
+
+### 4. Verify the Gateway and public endpoint
+
+```bash
+kubectl get gatewayclass approuting-istio
+kubectl get gateway project-c-gateway --namespace ingress-demo --watch
+```
+
+When the Gateway receives an address, stop the watch with `Ctrl+C`, then test
+the printed address:
+
+```bash
+curl -i http://<gateway-address>/
+```
+
+You should receive the sample nginx page. To inspect the Azure-side ingress
+IP, query the AKS-managed node resource group:
+
+```bash
+AKS_NODE_RESOURCE_GROUP="$(az aks show \
+  --resource-group IACC-ProjectC-dev-rg-01 \
+  --name projectc-dev-aks-01 \
+  --query nodeResourceGroup --output tsv)"
+
+az network public-ip list \
+  --resource-group "$AKS_NODE_RESOURCE_GROUP" \
+  --query '[].{name:name,ipAddress:ipAddress,state:provisioningState}' \
+  --output table
+```
+
+The ingress controller creates/manages the public IP after the Gateway is
+accepted. It is not a standalone Terraform resource and can reside in the AKS
+`MC_*` managed node resource group rather than the Project C resource group.
+The current listener is public HTTP for testing only; configure DNS and TLS,
+review exposure and source restrictions, before using it for production.
+
+### 5. Continue operations safely
+
+- Check the GitHub apply run and Azure inventory if you need to verify deployed
+  state. Don’t rerun `az provider register` now that both required providers
+  report `Registered`.
+- Deploy stage or prod only after checking their quota. They still use
+  `Standard_D2s_v5`, and the configured East US DSv5 quota was zero. Create and
+  review a separate plan for each environment before applying.
+- To remove only the sample ingress workload (not the AKS cluster), run:
+
+  ```bash
+  kubectl delete -f apps/project-c/Ingress-Setup/gateway.yaml
+  kubectl delete -f apps/project-c/Ingress-Setup/sample-app.yaml
+  ```
+
+- Do not run Terraform `destroy` unless you intend to delete the selected
+  environment's infrastructure and have reviewed that destroy plan.
 
 
 
-================================================================================
+=============================================================================
+
+Post first apply failed then run the below commands and make sure your SP have the owner access to the subscription. 
 
 
 SUBSCRIPTION_ID="ca96aa9c-57ea-4595-972b-15cf344b72e3"
@@ -402,7 +530,6 @@ az role assignment create \
   --query "[?roleDefinitionName=='Role Based Access Control Administrator'].{role:roleDefinitionName,scope:scope}" \
   --output table
 
-
   az account set --subscription ca96aa9c-57ea-4595-972b-15cf344b72e3
 
 az provider show \
@@ -422,9 +549,53 @@ az provider show \
   --query registrationState \
   --output tsv
 
-  az provider show --namespace Microsoft.ContainerService --query registrationState --output tsv
-Registered
+az provider show --namespace Microsoft.ContainerService --query registrationState --output tsv
+
+###OUTPUTL: Registered
 
 Run a new Project C dev Terraform plan.
 Review it to confirm it targets the expected resources and resource group.
 Apply that exact plan.
+
+
+
+
+
+=================================================================================
+
+1.Upgrade/check Azure CLI. The managed Gateway API setup needs Azure CLI 2.86.0 or later, plus kubectl and kubelogin. If Azure CLI was installed with Homebrew, run brew upgrade azure-cli; otherwise use az upgrade. Then verify with:
+
+az version --query '"azure-cli"' --output tsv
+
+2.Sign in and select the Project C subscription:
+
+az login
+az account set --subscription ca96aa9c-57ea-4595-972b-15cf344b72e3
+az account show --query '{subscription:id,name:name}' --output table
+
+
+3.Connect to AKS and verify access:
+
+az aks get-credentials \
+  --resource-group IACC-ProjectC-dev-rg-01 \
+  --name projectc-dev-aks-01 \
+  --overwrite-existing
+
+kubelogin convert-kubeconfig -l azurecli
+kubectl get nodes -o wide
+kubectl get pods --all-namespaces
+
+4. Set up public test ingress from the repository root on branch project-c:
+
+bash apps/project-c/Ingress-Setup/setup.sh dev
+
+The script enables the AKS-managed Gateway API and deploys a sample app and HTTP route.
+
+5.Verify the Gateway and test its endpoint:
+
+kubectl get gatewayclass approuting-istio
+kubectl get gateway project-c-gateway --namespace ingress-demo --watch
+
+When an address appears, stop watching with Ctrl+C, then test:
+curl -i http://<gateway-address>/
+
