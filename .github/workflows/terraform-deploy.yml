@@ -258,6 +258,21 @@ jobs:
       - name: Terraform Destroy
         if: inputs.action == 'destroy'
         run: |
+          if [[ "${{ inputs.application }}" == "project-c" ]]; then
+            for guard_file in \
+              "$GITHUB_WORKSPACE/modules/azure-resource-group/main.tf" \
+              "$GITHUB_WORKSPACE/modules/azure-vnet-subnet/main.tf"; do
+              guard_count="$(awk '$0 == "    prevent_destroy = true" { count++ } END { print count + 0 }' "$guard_file")"
+              if [[ "$guard_count" -ne 1 ]]; then
+                echo "Expected exactly one prevent_destroy guard in $guard_file; refusing to destroy." >&2
+                exit 1
+              fi
+
+              sed 's/^    prevent_destroy = true$/    prevent_destroy = false/' "$guard_file" > "$guard_file.tmp"
+              mv "$guard_file.tmp" "$guard_file"
+            done
+          fi
+
           terraform destroy \
             -input=false \
             -auto-approve

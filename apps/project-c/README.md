@@ -18,7 +18,9 @@ QA is intentionally not configured.
 | `infrastructure/tf/outputs.tf` | Exposes resource-group, VNet, subnet, NSG, AKS, and cluster-admin role-assignment details. |
 | `infrastructure/tf/tests/` | Mocked tests cover AKS and environment-specific network wiring. |
 | `Ingress-Setup/` | AKS managed Gateway API setup, sample HTTP application, and public Gateway/HTTPRoute manifests. |
+| `helm/spring-boot-devops-demo/` | Helm chart for the Spring Boot demo image, health probes, ClusterIP Service, and Gateway API HTTPRoute. |
 | `.github/workflows/terraform-deploy.yml` | Plans, uploads/downloads a saved plan, applies it, or destroys Project C's selected environment. |
+| `.github/workflows/deploy-project-c-spring-app.yml` | Manually deploys a public Docker Hub image to the selected Project C AKS cluster with Helm. |
 | `.github/workflows/terraform-ci.yml` | Formats, initializes, tests, and validates Project C. |
 
 ## Environment and state configuration
@@ -60,8 +62,9 @@ These environments intentionally use overlapping address spaces. Keep their
 VNets isolated; do not peer them or route traffic between them unless their
 address plans are changed to non-overlapping ranges.
 
-All clusters use one Ubuntu Linux system node and one Linux user node, each
-`Standard_D2s_v5`. The API endpoint is public but restricted to
+The dev cluster uses one Ubuntu Linux system node and one Linux user node, each
+`Standard_D2s_v4`; stage and prod are configured for `Standard_D2s_v5`. The API
+endpoint is public but restricted to
 `68.201.190.123/32`. Microsoft Entra ID is enabled with Azure RBAC, and the
 principal configured by object ID
 `da45dc58-166f-4dde-a109-775375cf65c3` receives the **Azure Kubernetes Service
@@ -487,30 +490,242 @@ review exposure and source restrictions, before using it for production.
 - Deploy stage or prod only after checking their quota. They still use
   `Standard_D2s_v5`, and the configured East US DSv5 quota was zero. Create and
   review a separate plan for each environment before applying.
-- To remove only the sample ingress workload (not the AKS cluster), run:
+- To remove the Helm-managed Spring Boot app but keep its Gateway and namespace:
 
   ```bash
-  kubectl delete -f apps/project-c/Ingress-Setup/gateway.yaml
-  kubectl delete -f apps/project-c/Ingress-Setup/sample-app.yaml
+  helm uninstall spring-boot-demo-dev --namespace ingress-demo
   ```
 
+- `sample-app.yaml` creates the `ingress-demo` namespace. Deleting that
+  manifest also deletes the namespace and every resource in it, including the
+  Gateway and any Helm release, so do not use it as an app-only cleanup step.
 - Do not run Terraform `destroy` unless you intend to delete the selected
   environment's infrastructure and have reviewed that destroy plan.
 
 
 
-=============================================================================
+## Deploying the Spring Boot demo application
 
-Post first apply failed then run the below commands and make sure your SP have the owner access to the subscription. 
+The source application is
+[spring-boot-devops-demo](https://github.com/ansarifaheem1986/spring-boot-devops-demo).
+Its CI workflow builds Docker images tagged `latest` and with the source
+commit SHA, then pushes them to Docker Hub. This repository contains the Helm
+chart and a GitHub Actions workflow that can be manually dispatched or called
+reusably to deploy one of those tags to Project C AKS. The chart installs a
+two-replica Deployment, ClusterIP Service,
+health probes, and a Gateway API `HTTPRoute` in the existing `ingress-demo`
+namespace.
+
+### GitHub settings to configure
+
+In the **spring-boot-devops-demo** source repository, configure these Actions
+secrets because its existing CI workflow needs them to publish images:
+
+| Secret | Value |
+|---|---|
+| `DOCKERHUB_USERNAME` | Docker Hub account that owns the public image repository. |
+| `DOCKERHUB_TOKEN` | Docker Hub access token with permission to push the image. |
+
+In the **modules-devops-demo** deployment repository, configure:
+
+**Repository variable**
+
+| Variable | Example value |
+|---|---|
+| `SPRING_BOOT_IMAGE_REPOSITORY` | `<dockerhub-username>/spring-boot-devops-demo` (repository name only; no tag). It must match the Docker Hub username/repository used by the source CI workflow and be public for anonymous pulls. |
+
+**GitHub Environment variables** (Settings → Environments). Create `dev`,
+`stage`, and `prod` environments as needed:
+
+| Environment | `AKS_RESOURCE_GROUP` | `AKS_CLUSTER_NAME` |
+|---|---|---|
+| `dev` | `IACC-ProjectC-dev-rg-01` | `projectc-dev-aks-01` |
+| `stage` | `IACC-ProjectC-stage-rg-01` | `projectc-stage-aks-01` |
+| `prod` | `IACC-ProjectC-prod-rg-01` | `projectc-prod-aks-01` |
+
+Add these **Actions secrets** to each environment used for deployment (or as
+repository secrets if using the same service principal in all environments):
+
+| Secret | Value |
+|---|---|
+| `AZURE_CLIENT_ID` | Azure service principal application/client ID. |
+| `AZURE_CLIENT_SECRET` | Secret credential for that service principal. |
+| `AZURE_TENANT_ID` | Microsoft Entra tenant ID. |
+| `AZURE_SUBSCRIPTION_ID` | Project C subscription ID. |
+
+The service principal must also be authorized to access Kubernetes. A
+subscription/resource-group Contributor role by itself does not grant
+Kubernetes RBAC. An Azure administrator can grant AKS Cluster User and AKS
+RBAC Cluster Admin on the selected cluster. In an administrator's shell, set
+`AZURE_CLIENT_ID` to the same application/client ID saved in the GitHub secret,
+then run:
+
+```bash
+SUBSCRIPTION_ID="ca96aa9c-57ea-4595-972b-15cf344b72e3"
+RESOURCE_GROUP="IACC-ProjectC-dev-rg-01"
+CLUSTER_NAME="projectc-dev-aks-01"
+AZURE_CLIENT_ID="<GitHub AZURE_CLIENT_ID value>"
+DEPLOYMENT_SP_OBJECT_ID="$(az ad sp show --id "$AZURE_CLIENT_ID" --query id --output tsv)"
+CLUSTER_ID="$(az aks show \
+  --subscription "$SUBSCRIPTION_ID" \
+  --resource-group "$RESOURCE_GROUP" \
+  --name "$CLUSTER_NAME" \
+  --query id --output tsv)"
+
+az role assignment create \
+  --assignee-object-id "$DEPLOYMENT_SP_OBJECT_ID" \
+  --assignee-principal-type ServicePrincipal \
+  --role "Azure Kubernetes Service Cluster User Role" \
+  --scope "$CLUSTER_ID"
+
+az role assignment create \
+  --assignee-object-id "$DEPLOYMENT_SP_OBJECT_ID" \
+  --assignee-principal-type ServicePrincipal \
+  --role "Azure Kubernetes Service RBAC Cluster Admin" \
+  --scope "$CLUSTER_ID"
+```
+
+Repeat with the stage/prod cluster IDs if deploying to those environments.
+The deployment workflow uses service-principal authentication through
+`kubelogin`; no Docker Hub login secret is needed by the deploy workflow when
+the image is public.
+
+### Build the image, then deploy it
+
+1. Push or merge the application source to `main`, or manually run its
+   **Spring Boot CI/CD** workflow in the source repository. Wait for the
+   workflow to finish successfully; it must publish both `latest` and the
+   source commit SHA image tags.
+2. Resolve the full source commit SHA. For the latest commit on `main`:
+
+   ```bash
+   IMAGE_TAG="$(gh api repos/ansarifaheem1986/spring-boot-devops-demo/commits/main --jq .sha)"
+   printf 'Image tag: %s\n' "$IMAGE_TAG"
+   ```
+
+3. Before deploying, ensure the ingress Gateway exists in the `ingress-demo`
+   namespace. If it has not been installed yet, follow
+   [Ingress-Setup](./Ingress-Setup/README.md) and run its `setup.sh dev` step.
+   The deploy workflow will remove only the old `sample-web` Deployment,
+   Service, and HTTPRoute; it preserves the namespace and Gateway.
+4. From this repository's `project-c` branch, dispatch the
+   **Deploy Spring Boot app to Project C AKS** workflow. Choose `dev` and enter
+   the full image tag (prefer the source commit SHA; `latest` is mutable):
+
+   ```bash
+   gh workflow run deploy-project-c-spring-app.yml \
+     --repo ansarifaheem1986/modules-devops-demo \
+     --ref project-c \
+     -f environment=dev \
+     -f version="$IMAGE_TAG"
+   gh run list \
+     --repo ansarifaheem1986/modules-devops-demo \
+     --workflow deploy-project-c-spring-app.yml \
+     --branch project-c \
+     --limit 5
+   ```
+
+5. Watch the run and confirm image preflight, AKS authentication, Helm upgrade,
+   and rollout verification succeed. The workflow outputs the Gateway
+   endpoint. Verify the app directly:
+
+   ```bash
+   kubectl get deployment,service,httproute --namespace ingress-demo
+   kubectl rollout status deployment/spring-boot-demo-dev-spring-boot-devops-demo \
+     --namespace ingress-demo
+   curl -i http://<gateway-address>/
+   curl -i "http://<gateway-address>/welcome?name=ProjectC"
+   ```
+
+The deployment workflow can be manually triggered and uses GitHub Environment
+protection/approval rules if configured. A caller of the reusable workflow
+must grant `contents: read` and `deployments: write`, pass the four Azure
+secrets above, and provide matching repository/environment variables. The
+source image must be anonymously
+pullable: the workflow checks `docker manifest inspect` before changing the
+cluster and stops with an error if the repository/tag is private or missing.
+The source repo's existing Kubernetes manifest names
+`tausifaa/spring-boot-devops-demo`, but its CI uses the `DOCKERHUB_USERNAME`
+secret to construct the actual pushed repository. Set the deployment
+`SPRING_BOOT_IMAGE_REPOSITORY` variable to that actual repository; verify it is
+public in Docker Hub before running the deployment. An anonymous pull check of
+the manifest's current `tausifaa/spring-boot-devops-demo` name returned 401, so
+that candidate image may be private or may not match the repository actually
+pushed by CI. The workflow intentionally fails its public-image preflight
+until the correct public image repository and tag are configured.
+
+The workflow supports stage and prod by selecting their GitHub environments
+and AKS variables. Those AKS clusters must already exist and be healthy, the
+deployment identity must have the cluster roles above, and VM quota must be
+available. Stage and prod are still configured for `Standard_D2s_v5`, for
+which East US quota was previously observed as zero.
 
 
+===============================================================================
+
+## Appended deployment command notes
+
+These are the operator commands supplied during the Project C dev deployment,
+reformatted into separate shell blocks so they can be run safely. Start at the
+repository root. Provider registration and role assignment require an Azure
+administrator with the corresponding subscription/RBAC permissions.
+
+### Select and verify the Project C subscription
+
+```bash
 SUBSCRIPTION_ID="ca96aa9c-57ea-4595-972b-15cf344b72e3"
 DEV_RESOURCE_GROUP="IACC-ProjectC-dev-rg-01"
 DEPLOYMENT_SP_OBJECT_ID="d3375ec1-05f4-472c-bdfa-e86a3777099a"
 SCOPE="/subscriptions/${SUBSCRIPTION_ID}/resourceGroups/${DEV_RESOURCE_GROUP}"
 
 az account set --subscription "$SUBSCRIPTION_ID"
+az account show --query '{subscription:id,name:name}' --output table
+```
 
+### Check required Azure resource providers
+
+```bash
+az provider show \
+  --namespace Microsoft.ManagedIdentity \
+  --query registrationState \
+  --output tsv
+
+az provider show \
+  --namespace Microsoft.ContainerService \
+  --query registrationState \
+  --output tsv
+```
+
+If either reports `NotRegistered`, have an authorized subscription
+administrator register it once:
+
+```bash
+az provider register --namespace Microsoft.ManagedIdentity
+az provider register --namespace Microsoft.ContainerService
+```
+
+Registration is asynchronous. Check each namespace again and proceed only when
+both report `Registered`:
+
+```bash
+az provider show \
+  --namespace Microsoft.ManagedIdentity \
+  --query registrationState \
+  --output tsv
+
+az provider show \
+  --namespace Microsoft.ContainerService \
+  --query registrationState \
+  --output tsv
+```
+
+### Verify the deployment service principal role grant
+
+The dev resource group must exist before granting a role at this scope. An
+authorized Azure administrator can verify the service principal and assign
+Role Based Access Control Administrator if required:
+
+```bash
 az ad sp show \
   --id "$DEPLOYMENT_SP_OBJECT_ID" \
   --query '{objectId:id,appId:appId,displayName:displayName}' \
@@ -522,80 +737,214 @@ az role assignment create \
   --role "Role Based Access Control Administrator" \
   --scope "$SCOPE"
 
-
-  az role assignment list \
+az role assignment list \
   --assignee "$DEPLOYMENT_SP_OBJECT_ID" \
   --scope "$SCOPE" \
   --include-inherited \
   --query "[?roleDefinitionName=='Role Based Access Control Administrator'].{role:roleDefinitionName,scope:scope}" \
   --output table
+```
 
-  az account set --subscription ca96aa9c-57ea-4595-972b-15cf344b72e3
+Wait for Azure RBAC propagation. If Terraform still returns
+`Microsoft.Authorization/roleAssignments/write`, have an Azure administrator
+inspect the authorization event and confirm the workflow uses this principal.
 
-az provider show \
-  --namespace Microsoft.ContainerService \
-  --query registrationState \
-  --output tsv
+### Plan and apply Project C dev
 
-az provider register --namespace Microsoft.ContainerService
+Create a new plan after any configuration or permission change. Review the
+plan and verify the resources and resource group before applying:
 
-az provider show \
-  --namespace Microsoft.ContainerService \
-  --query registrationState \
-  --output tsv
+```bash
+gh auth status
+gh workflow run terraform-deploy.yml \
+  --repo ansarifaheem1986/modules-devops-demo \
+  --ref project-c \
+  -f application=project-c \
+  -f environment=dev \
+  -f action=plan
 
-  az provider show \
-  --namespace Microsoft.ContainerService \
-  --query registrationState \
-  --output tsv
+gh run list \
+  --repo ansarifaheem1986/modules-devops-demo \
+  --workflow terraform-deploy.yml \
+  --branch project-c \
+  --limit 5
+```
 
-az provider show --namespace Microsoft.ContainerService --query registrationState --output tsv
+Record the successful plan run ID, review that exact plan in GitHub, and apply
+it without changing the branch/commit:
 
-###OUTPUTL: Registered
+```bash
+read -r -p "Successful Project C dev plan run ID: " PLAN_RUN_ID
+gh workflow run terraform-deploy.yml \
+  --repo ansarifaheem1986/modules-devops-demo \
+  --ref project-c \
+  -f application=project-c \
+  -f environment=dev \
+  -f action=apply \
+  -f plan_run_id="$PLAN_RUN_ID"
+```
 
-Run a new Project C dev Terraform plan.
-Review it to confirm it targets the expected resources and resource group.
-Apply that exact plan.
+### Connect to AKS and install the sample ingress
 
+The local managed Gateway API setup requires Azure CLI 2.86.0 or later,
+`kubectl`, and `kubelogin`.
 
-
-
-
-=================================================================================
-
-1.Upgrade/check Azure CLI. The managed Gateway API setup needs Azure CLI 2.86.0 or later, plus kubectl and kubelogin. If Azure CLI was installed with Homebrew, run brew upgrade azure-cli; otherwise use az upgrade. Then verify with:
-
+```bash
 az version --query '"azure-cli"' --output tsv
-
-2.Sign in and select the Project C subscription:
-
 az login
-az account set --subscription ca96aa9c-57ea-4595-972b-15cf344b72e3
+az account set --subscription "$SUBSCRIPTION_ID"
 az account show --query '{subscription:id,name:name}' --output table
 
-
-3.Connect to AKS and verify access:
-
 az aks get-credentials \
-  --resource-group IACC-ProjectC-dev-rg-01 \
+  --resource-group "$DEV_RESOURCE_GROUP" \
   --name projectc-dev-aks-01 \
   --overwrite-existing
 
 kubelogin convert-kubeconfig -l azurecli
 kubectl get nodes -o wide
 kubectl get pods --all-namespaces
+```
 
-4. Set up public test ingress from the repository root on branch project-c:
+From the repository root, enable the managed Gateway API and install the
+sample workload and route:
 
+```bash
 bash apps/project-c/Ingress-Setup/setup.sh dev
-
-The script enables the AKS-managed Gateway API and deploys a sample app and HTTP route.
-
-5.Verify the Gateway and test its endpoint:
-
 kubectl get gatewayclass approuting-istio
 kubectl get gateway project-c-gateway --namespace ingress-demo --watch
+```
 
-When an address appears, stop watching with Ctrl+C, then test:
+When the Gateway has an address, stop the watch with `Ctrl+C` and test the
+HTTP endpoint:
+
+```bash
 curl -i http://<gateway-address>/
+```
 
+### Deploy the Spring Boot application
+
+After confirming the source CI has published the selected public Docker Hub
+image, set the tag to the source commit SHA:
+
+```bash
+IMAGE_TAG="$(gh api repos/ansarifaheem1986/spring-boot-devops-demo/commits/main --jq .sha)"
+printf 'Deploying image tag: %s\n' "$IMAGE_TAG"
+
+gh workflow run deploy-project-c-spring-app.yml \
+  --repo ansarifaheem1986/modules-devops-demo \
+  --ref project-c \
+  -f environment=dev \
+  -f version="$IMAGE_TAG"
+```
+
+Check the GitHub Actions run and verify the Helm rollout. Then test the app
+routes:
+
+```bash
+kubectl get deployment,service,httproute --namespace ingress-demo
+kubectl rollout status deployment/spring-boot-demo-dev-spring-boot-devops-demo \
+  --namespace ingress-demo
+curl -i http://<gateway-address>/
+curl -i "http://<gateway-address>/welcome?name=ProjectC"
+```
+
+## Destroy Project C infrastructure
+
+> **Warning:** Terraform destroy deletes the selected environment's
+> Terraform-managed resources, including the AKS cluster, virtual network,
+> subnet, network security group, and resource group. This also removes
+> Kubernetes workloads hosted on that cluster, including the Spring Boot app
+> and ingress components. Back up anything that must be kept and verify the
+> selected Azure subscription and environment before starting. This operation
+> is not reversible.
+
+The Terraform destroy action does **not** use a plan artifact or an artifact
+ID. The successful apply workflow run ID `47672033466` is a workflow run ID,
+not an artifact ID; that run has no attached artifacts. Plan artifacts are
+created by separate successful `action=plan` runs for use by `action=apply`.
+The destroy workflow runs `terraform destroy` against the configured remote
+state directly, so do not provide `plan_run_id`.
+
+The Project C destroy job temporarily disables the resource-group and subnet
+`prevent_destroy` safeguards only in its disposable GitHub runner checkout,
+and only when `application=project-c` and `action=destroy`. It first checks
+that each expected safeguard appears exactly once and stops if the check
+fails. The committed module files retain `prevent_destroy = true`, so normal
+plans and applies keep the safeguards. Commit and push the workflow change to
+the `project-c` branch before dispatching the workflow.
+
+### Confirm the target
+
+For the deployed dev environment, first check the active Azure subscription
+and resource group:
+
+```bash
+az account show --query '{subscription:id,name:name}' --output table
+az group show \
+  --name IACC-ProjectC-dev-rg-01 \
+  --query '{name:name,location:location,id:id}' \
+  --output table
+```
+
+Confirm the subscription is
+`ca96aa9c-57ea-4595-972b-15cf344b72e3` and the group is
+`IACC-ProjectC-dev-rg-01`. If not, stop and select the intended subscription
+before continuing. Check the `project-c` GitHub Environment and its required
+reviewers/approvals as well.
+
+### Run Terraform destroy from GitHub CLI
+
+From a checkout of `ansarifaheem1986/modules-devops-demo` with `gh` logged in
+and access to the repository, dispatch the workflow:
+
+```bash
+gh workflow run terraform-deploy.yml \
+  --repo ansarifaheem1986/modules-devops-demo \
+  --ref project-c \
+  -f application=project-c \
+  -f environment=dev \
+  -f action=destroy
+```
+
+Do not pass `-f plan_run_id=...`: it is only required for `action=apply`.
+Find and monitor the destroy workflow run:
+
+```bash
+gh run list \
+  --repo ansarifaheem1986/modules-devops-demo \
+  --workflow terraform-deploy.yml \
+  --branch project-c \
+  --limit 5
+
+# Substitute the ID of the new run shown above.
+gh run view <DESTROY_WORKFLOW_RUN_ID> \
+  --repo ansarifaheem1986/modules-devops-demo \
+  --log
+```
+
+Alternatively, open the repository's **Actions → Terraform Deploy → Run
+workflow** page, select branch `project-c`, and choose `project-c`, `dev`, and
+`destroy`. Leave **plan_run_id** empty. Review the displayed inputs carefully
+and approve any GitHub Environment review request.
+
+Wait for the run to finish successfully before assuming deletion completed.
+Then verify that the resource group no longer exists:
+
+```bash
+az group exists --name IACC-ProjectC-dev-rg-01
+```
+
+Expected output is `false`. If the workflow fails, inspect its logs and Azure
+state before retrying; do not delete the Terraform backend or state file as a
+cleanup step.
+
+### Remove only the Spring Boot Helm release
+
+If the intent is only to remove the Spring Boot application while keeping AKS
+and the Azure infrastructure, do **not** run Terraform destroy. Use the same
+cluster context used for deployment and uninstall the Helm release instead:
+
+```bash
+helm uninstall spring-boot-demo-dev --namespace ingress-demo
+kubectl get deployments,services,httproutes --namespace ingress-demo
+```
