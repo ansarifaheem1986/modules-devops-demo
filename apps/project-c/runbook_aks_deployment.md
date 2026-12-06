@@ -4,7 +4,8 @@ This runbook deploys the Project C **dev** infrastructure with Terraform, checks
 the AKS cluster, enables its managed Gateway API, deploys the Spring Boot demo
 application, and tests the public application URL. Follow the sections in
 order. Repeat the Terraform and environment-specific steps carefully before
-using stage or prod.
+using stage or prod. The high-level workflow and shared service-principal
+authentication path are shown in the [Project C architecture diagram](./architecture.md).
 
 > **Public endpoint warning:** Project C currently has a public AKS API endpoint
 > without authorized-IP-range restrictions so GitHub-hosted runners can connect.
@@ -358,15 +359,12 @@ Terraform config assigns Cluster Admin to a different Entra principal, so that
 assignment does not grant access to this workflow identity.
 
 The workflow needs write access to standard Kubernetes resources in the
-`ingress-demo` namespace, plus access to the Gateway API custom resources.
+`ingress-demo` namespace, plus access to Kubernetes custom resources.
 Run the following one-time role setup as an Azure administrator after the
 namespace exists. This grants the narrower namespace-scoped built-in Writer
-role and a custom role restricted to Gateway API `gateways` and `httproutes`;
-it does not grant cluster-wide Cluster Admin to the deployment service
-principal. Microsoft documents AKS custom-resource authorization and ABAC
-conditions in [Entra ID authorization for the Kubernetes
-API](https://learn.microsoft.com/en-us/azure/aks/entra-id-authorization).
-The custom-resource ABAC condition feature is currently preview.
+role and a custom role for custom resources across this AKS cluster; it does
+not grant cluster-wide Cluster Admin to the deployment service principal.
+Review that broader CRD scope before using this setup outside dev.
 
 ```bash
 SUBSCRIPTION_ID="ca96aa9c-57ea-4595-972b-15cf344b72e3"
@@ -394,14 +392,17 @@ az role assignment create \
   --role "Azure Kubernetes Service RBAC Writer" \
   --scope "$NAMESPACE_SCOPE"
 
-ROLE_FILE="$(mktemp)"
-CONDITION_FILE="$(mktemp)"
-trap 'rm -f "$ROLE_FILE" "$CONDITION_FILE"' EXIT
+ROLE_NAME="Project C Gateway API CRD Writer"
+ROLE_ID="$(az role definition list --name "$ROLE_NAME" --query '[0].name' --output tsv)"
 
-cat > "$ROLE_FILE" <<EOF
+if [[ -z "$ROLE_ID" ]]; then
+  ROLE_FILE="$(mktemp)"
+  trap 'rm -f "$ROLE_FILE"' EXIT
+
+  cat > "$ROLE_FILE" <<EOF
 {
-  "Name": "Project C Gateway API CRD Writer",
-  "Description": "Read, create, update, and delete Gateway API Gateway and HTTPRoute resources.",
+  "Name": "${ROLE_NAME}",
+  "Description": "Read, create, update, and delete Kubernetes custom resources in the Project C AKS cluster.",
   "Actions": [],
   "NotActions": [],
   "DataActions": [
@@ -416,77 +417,29 @@ cat > "$ROLE_FILE" <<EOF
 }
 EOF
 
-az role definition create --role-definition "@${ROLE_FILE}"
-
-cat > "$CONDITION_FILE" <<'EOF'
-(
-  (!(ActionMatches{'Microsoft.ContainerService/managedClusters/customresources/read'}))
-  OR
-  (
-    @Request[Microsoft.ContainerService/managedClusters/customResources:group] StringEqualsIgnoreCase 'gateway.networking.k8s.io'
-    AND
-    (
-      @Request[Microsoft.ContainerService/managedClusters/customResources:kind] StringEqualsIgnoreCase 'gateways'
-      OR
-      @Request[Microsoft.ContainerService/managedClusters/customResources:kind] StringEqualsIgnoreCase 'httproutes'
-    )
-  )
-)
-AND
-(
-  (!(ActionMatches{'Microsoft.ContainerService/managedClusters/customresources/write'}))
-  OR
-  (
-    @Request[Microsoft.ContainerService/managedClusters/customResources:group] StringEqualsIgnoreCase 'gateway.networking.k8s.io'
-    AND
-    (
-      @Request[Microsoft.ContainerService/managedClusters/customResources:kind] StringEqualsIgnoreCase 'gateways'
-      OR
-      @Request[Microsoft.ContainerService/managedClusters/customResources:kind] StringEqualsIgnoreCase 'httproutes'
-    )
-  )
-)
-AND
-(
-  (!(ActionMatches{'Microsoft.ContainerService/managedClusters/customresources/delete'}))
-  OR
-  (
-    @Request[Microsoft.ContainerService/managedClusters/customResources:group] StringEqualsIgnoreCase 'gateway.networking.k8s.io'
-    AND
-    (
-      @Request[Microsoft.ContainerService/managedClusters/customResources:kind] StringEqualsIgnoreCase 'gateways'
-      OR
-      @Request[Microsoft.ContainerService/managedClusters/customResources:kind] StringEqualsIgnoreCase 'httproutes'
-    )
-  )
-)
-EOF
-
-if [[ ! -s "$CONDITION_FILE" ]]; then
-  echo "The Gateway API role-assignment condition is empty; refusing to create the assignment." >&2
-  exit 1
+  az role definition create --role-definition "@${ROLE_FILE}"
+else
+  echo "Custom role already exists; using the existing role definition."
 fi
 
 az role assignment create \
   --assignee-object-id "$DEPLOYMENT_SP_OBJECT_ID" \
   --assignee-principal-type ServicePrincipal \
-  --role "Project C Gateway API CRD Writer" \
-  --scope "$AKS_ID" \
-  --condition "$(cat "$CONDITION_FILE")" \
-  --condition-version "2.0"
+  --role "$ROLE_NAME" \
+  --scope "$AKS_ID"
 ```
 
 The administrator needs permission to create custom role definitions and role
 assignments. Role definition names must be unique within the subscription; if
 this custom role already exists, verify its `DataActions` and assignable scope
-and skip only the `az role definition create` command. Allow several minutes
-for role-assignment propagation. Azure CLI may print a preview warning for
-`--condition` and `--condition-version`; that warning is informational. The
-condition is written to a temporary file and passed directly to the command,
-so keep this block in the same shell session. If Azure says `--condition` is
-missing, stop and check that the condition file is non-empty rather than
-retrying with an empty variable. Then check access using the same service
-principal as the workflow (or retry the deployment workflow):
+and skip role-definition creation. This assignment
+intentionally has **no `--condition` or `--condition-version` arguments**.
+That avoids the malformed condition and interactive Bash history-expansion
+problem (`!` can be interpreted as a history event). Allow several minutes
+for role-assignment propagation. A `kubectl` command on an administrator's
+laptop tests that laptop's active Kubernetes identity, not automatically the
+GitHub service principal. The definitive check is to rerun the deployment
+workflow, which authenticates using the GitHub environment credentials:
 
 ```bash
 kubectl auth can-i get gateways.gateway.networking.k8s.io \
@@ -519,6 +472,49 @@ removes only the sample-web Deployment/Service/HTTPRoute, installs the
 Spring Boot release, and checks the rollout. It preserves the namespace and
 Gateway. Wait for the deployment run to complete successfully before testing
 the application.
+
+### Recent Forbidden and role-assignment CLI errors
+
+The following errors were observed while fixing the dev deployment. Use this
+section if the same messages appear again:
+
+| Error | Cause | Correction |
+|---|---|---|
+| `cannot get resource "gateways"... User "d3375ec1-05f4-472c-bdfa-e86a3777099a" ... does not have access to the resource in Azure` | The GitHub workflow authenticated successfully, but the service principal lacked AKS data-plane permissions. Terraform's configured admin principal is a different identity. | Assign `Azure Kubernetes Service RBAC Writer` at the `ingress-demo` namespace scope, and assign the custom-resource role at the AKS scope as shown above. |
+| `Service principal '<AZURE_CLIENT_ID from GitHub dev environment>' doesn't exist` | The example placeholder was entered literally, or an object ID was passed where a client ID was expected. | Use the exact workflow **object ID** `d3375ec1-05f4-472c-bdfa-e86a3777099a` in `--assignee-object-id`. Do not enter placeholder text. |
+| `bash: !: event not found` | Interactive Bash treated `!` in the ABAC condition as history expansion. The pasted multiline command was also incomplete; prompts beginning with `>` mean Bash is still waiting for a closing quote/heredoc. | Press `Ctrl+C` to cancel the incomplete command. Do not paste the previous `CRD_CONDITION` command again. The current assignment below has no condition arguments. |
+| `When --condition-version is set, --condition must be set as well` or `The given role assignment condition is invalid` | The condition variable was empty, misspelled, or incomplete after the failed paste. Azure rejected the malformed condition. The CLI's preview warning was not the underlying error. | Do not include `--condition` or `--condition-version`. Use the no-condition custom-role assignment shown below, after verifying the role definition. |
+
+If the role definitions and assignments may already have been created, inspect
+them before retrying. Do not repeatedly create duplicate assignments:
+
+```bash
+az role definition list \
+  --name "Project C Gateway API CRD Writer" \
+  --query '[].{name:roleName,id:name,actions:permissions[0].actions,dataActions:permissions[0].dataActions,assignableScopes:assignableScopes}' \
+  --output json
+
+az role assignment list \
+  --assignee "d3375ec1-05f4-472c-bdfa-e86a3777099a" \
+  --scope "$AKS_ID" \
+  --include-inherited \
+  --query '[].{role:roleDefinitionName,scope:scope,condition:condition}' \
+  --output table
+
+az role assignment list \
+  --assignee "d3375ec1-05f4-472c-bdfa-e86a3777099a" \
+  --scope "$NAMESPACE_SCOPE" \
+  --include-inherited \
+  --query '[].{role:roleDefinitionName,scope:scope}' \
+  --output table
+```
+
+The Gateway custom-resource role above grants custom-resource read/write/delete
+data actions at cluster scope and has no ABAC condition, so it applies to
+custom resource kinds beyond Gateway API. This is broader than ideal. Use it
+only if that scope is accepted for the dev cluster; for production, have an
+Azure administrator validate a supported ABAC condition or implement narrower
+Kubernetes authorization before granting access.
 
 ## 9. Test the application URL and endpoints
 
@@ -559,6 +555,133 @@ Responses include an `X-Request-Id` header. The app's other documented
 endpoints and response details are in the
 [Spring Boot repository README](https://github.com/ansarifaheem1986/spring-boot-devops-demo#api-endpoints).
 
+## 10. Recorded successful dev deployment
+
+The following operator output was captured after deploying the Spring Boot
+application to Project C dev on **December 6, 2026**. The address and request
+IDs are an operational snapshot; the Gateway IP can change if its Gateway or
+load balancer is recreated. The high-level flow is shown in the
+[Project C architecture diagram](./architecture.md).
+
+### Gateway URL
+
+Command:
+
+```bash
+GATEWAY_IP="$(kubectl get gateway project-c-gateway \
+  --namespace ingress-demo \
+  --output 'jsonpath={.status.addresses[0].value}')"
+APP_URL="http://${GATEWAY_IP}"
+printf 'Application URL: %s\n' "$APP_URL"
+```
+
+Recorded output:
+
+```text
+Application URL: http://172.171.40.187
+```
+
+### Kubernetes deployment, service, and route
+
+Command:
+
+```bash
+kubectl get deployment,service,httproute --namespace ingress-demo
+```
+
+Recorded output:
+
+```text
+NAME                                                           READY   UP-TO-DATE   AVAILABLE   AGE
+deployment.apps/project-c-gateway-approuting-istio             2/2     2            2           20m
+deployment.apps/spring-boot-demo-dev-spring-boot-devops-demo   2/2     2            2           92s
+
+NAME                                                   TYPE           CLUSTER-IP       EXTERNAL-IP      PORT(S)                        AGE
+service/project-c-gateway-approuting-istio             LoadBalancer   172.20.70.196    172.171.40.187   15021:30160/TCP,80:30147/TCP   20m
+service/spring-boot-demo-dev-spring-boot-devops-demo   ClusterIP      172.20.246.151   <none>           8080/TCP                       92s
+
+NAME                                                                               HOSTNAMES   AGE
+httproute.gateway.networking.k8s.io/spring-boot-demo-dev-spring-boot-devops-demo               92s
+```
+
+The Spring Boot deployment rollout succeeded:
+
+```bash
+kubectl rollout status \
+  deployment/spring-boot-demo-dev-spring-boot-devops-demo \
+  --namespace ingress-demo \
+  --timeout=5m
+```
+
+```text
+deployment "spring-boot-demo-dev-spring-boot-devops-demo" successfully rolled out
+```
+
+The namespace was active:
+
+```bash
+kubectl get ns
+```
+
+```text
+NAME               STATUS   AGE
+aks-istio-system   Active   23m
+default            Active   32m
+ingress-demo       Active   20m
+kube-node-lease    Active   32m
+kube-public        Active   32m
+kube-system        Active   32m
+```
+
+The first pod query had a harmless typo (`kubectle`); the corrected command
+showed both Gateway controller replicas and both app replicas healthy:
+
+```bash
+kubectl get pods -n ingress-demo
+```
+
+```text
+NAME                                                            READY   STATUS    RESTARTS   AGE
+project-c-gateway-approuting-istio-8654ffc474-6ffn2             1/1     Running   0          21m
+project-c-gateway-approuting-istio-8654ffc474-wgbc4             1/1     Running   0          20m
+spring-boot-demo-dev-spring-boot-devops-demo-6f79fb4c55-97j2v   1/1     Running   0          2m14s
+spring-boot-demo-dev-spring-boot-devops-demo-6f79fb4c55-qtzz8   1/1     Running   0          2m14s
+```
+
+### HTTP endpoint test results
+
+The operator set `APP_URL` to `http://172.171.40.187`. All five endpoint
+requests returned HTTP 200:
+
+```bash
+curl -i "$APP_URL/"
+curl -i "$APP_URL/welcome?name=ProjectC"
+curl -i "$APP_URL/actuator/health"
+curl -i "$APP_URL/actuator/health/liveness"
+curl -i "$APP_URL/actuator/health/readiness"
+```
+
+Captured response summaries:
+
+| Endpoint | Status | Response |
+|---|---:|---|
+| `/` | `200 OK` | `{"status":"UP","message":"Spring Boot DevOps demo application is running successfully","timestamp":"2026-12-06T21:37:44.554255778Z"}` |
+| `/welcome?name=ProjectC` | `200 OK` | `Welcome ProjectC` |
+| `/actuator/health` | `200 OK` | `{"status":"UP","groups":["liveness","readiness"]}` |
+| `/actuator/health/liveness` | `200 OK` | `{"status":"UP"}` |
+| `/actuator/health/readiness` | `200 OK` | `{"status":"UP"}` |
+
+Each response included an `X-Request-Id` and `server: istio-envoy`, confirming
+the requests traversed the Gateway data path:
+
+| Endpoint | Recorded `X-Request-Id` |
+|---|---|
+| `/` | `0f46fc33-7320-486f-b523-6bb25221b75f` |
+| `/welcome?name=ProjectC` | `3e1e4e15-fbd0-4a9c-8232-1d416a3d9b1e` |
+| `/actuator/health` | `4effd2b8-9faa-46c8-9f01-c26b2ba1743d` |
+| `/actuator/health/liveness` | `9d5576af-1185-48f6-b490-dbe35a72db7c` |
+| `/actuator/health/readiness` | `1b07e6ae-b666-4131-a52d-850db3b0c4de` |
+
 ## Troubleshooting checkpoints
 
 - **Terraform authentication/authorization failure:** verify the selected
@@ -575,8 +698,10 @@ endpoints and response details are in the
   fix for access to the AKS-managed API endpoint.
 - **`kubectl` authorization denied:** verify the workflow's service principal
   object ID, the namespace-scoped AKS RBAC Writer assignment, and the custom
-  Gateway API CRD role assignment/condition above. Allow time for Azure RBAC
-  propagation.
+  Gateway API CRD role assignment above. Allow time for Azure RBAC propagation.
+  A local `kubectl` test is conclusive only if kubeconfig is authenticated as
+  the deployment service principal; otherwise use the GitHub deployment
+  workflow to verify that identity.
 - **Gateway class or address missing:** check the Azure CLI version, setup
   script output, GatewayClass, and Gateway status/conditions. Wait for
   controller provisioning before deploying the application.
@@ -590,6 +715,21 @@ endpoints and response details are in the
 - **Gateway URL fails after a successful rollout:** verify the Gateway and
   HTTPRoute are accepted/programmed, check the Gateway IP, and inspect service
   endpoints and pod readiness before retrying `curl`.
+
+### Earlier workflow and CLI errors
+
+These are the other deployment failures reported during setup and their
+corresponding fixes:
+
+| Error or symptom | Cause | Fix |
+|---|---|---|
+| Docker says it cannot anonymously pull an image, or reports an invalid image reference. | The image was supplied as a Docker Hub URL or with the tag embedded in the repository string, or the configured repo/tag was private or missing. | Use repository name `tausifplanomasjid/spring-boot-devops-demo` without `https://` and provide the tag separately. Use the SHA from a successful CI run and keep the repository public. |
+| `azure/login@v2` warns that `client-secret` is an unexpected input. | `azure/login@v2` does not accept a `client-secret` input. | The workflow uses `creds: ${{ secrets.AZURE_CREDENTIALS }}`. Configure that JSON secret with `clientId`, `clientSecret`, `subscriptionId`, and `tenantId`. |
+| `Failed to fetch federated token` / `ACTIONS_ID_TOKEN_REQUEST_URL` missing. | OIDC login was attempted without GitHub Actions `id-token: write` permission, or the workflow auth mode and credentials were mixed. | This deployment is configured for service-principal JSON (`creds`) rather than OIDC. Keep the `AZURE_CREDENTIALS` secret consistent; only use OIDC if you deliberately switch the workflow to federated credentials and grant `id-token: write`. |
+| `kubelogin convert-kubeconfig` reports `--tenant-id is required`. | The service-principal conversion was missing the tenant argument. | Pass `--tenant-id "$AZURE_TENANT_ID"` with `--client-id` and `--client-secret`, as the workflow now does. |
+| `kubectl` repeatedly times out connecting to the AKS API endpoint. | The API network allowlist excluded the GitHub-hosted runner's changing egress IP. | The current dev config leaves AKS authorized ranges empty so hosted runners can connect. This exposes the API to connection attempts from any internet IP. NSG `0.0.0.0/0` rules are not the fix; consider fixed trusted egress or private networking for production. |
+| `az aks update` or `Ingress-Setup/setup.sh` says Azure CLI 2.86.0 or later is required although a newer CLI is installed. | The shell may resolve an older `az` earlier in `PATH`. | Check `type -a az`, `command -v az`, and `az version`; fix `PATH` or invoke the intended executable, then verify the same shell reports version 2.86.0+. |
+| `kubectle: command not found`. | Typo in the command. | Use `kubectl`, for example `kubectl get pods -n ingress-demo`. |
 
 ## Stage and prod
 

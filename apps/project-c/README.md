@@ -17,6 +17,7 @@ QA is intentionally not configured.
 | `infrastructure/tf/versions.tf` | Pins Terraform/AzureRM and configures the Azure Storage backend. |
 | `infrastructure/tf/outputs.tf` | Exposes resource-group, network, AKS, and role-assignment details. |
 | `infrastructure/tf/tests/` | Mocked tests cover AKS and environment-specific network wiring. |
+| `architecture.md` | Mermaid architecture diagram for Terraform provisioning, shared service-principal authentication, AKS, and Spring Boot deployment. |
 | `runbook_aks_deployment.md` | Standalone, end-to-end instructions for Terraform plan/apply, AKS and Gateway verification, Spring Boot deployment, and URL testing. |
 | `Ingress-Setup/` | AKS managed Gateway API setup, sample HTTP application, and public Gateway/HTTPRoute manifests. |
 | `helm/spring-boot-devops-demo/` | Helm chart for the Spring Boot demo image, health probes, ClusterIP Service, and Gateway API HTTPRoute. |
