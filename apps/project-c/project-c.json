@@ -29,23 +29,11 @@
           "10.0.0.0/16"
         ]
       },
-      "runner": {
-        "create": true,
-        "name": "projectc-gh-runner-01",
-        "resource_group_name": "IACC-ProjectC-dev-rg-01",
-        "public_ip_name": "projectc-gh-runner-nat-pip",
-        "virtual_network_name": "projectc-vnet-01",
-        "subnet_address_prefix": "10.1.0.0/24",
-        "vm_size": "Standard_B2s",
-        "admin_username": "githubrunner"
-      },
       "aks": {
         "name": "projectc-dev-aks-01",
         "dns_prefix": "projectc-dev-aks",
         "admin_principal_object_id": "da45dc58-166f-4dde-a109-775375cf65c3",
-        "api_server_authorized_ranges": [
-          "68.201.190.123/32"
-        ],
+        "api_server_authorized_ranges": [],
         "system_node_pool": {
           "name": "system",
           "vm_size": "Standard_D2s_v4",
@@ -83,23 +71,11 @@
           "10.0.0.0/16"
         ]
       },
-      "runner": {
-        "create": false,
-        "name": "",
-        "resource_group_name": "IACC-ProjectC-dev-rg-01",
-        "public_ip_name": "projectc-gh-runner-nat-pip",
-        "virtual_network_name": "",
-        "subnet_address_prefix": "",
-        "vm_size": "",
-        "admin_username": ""
-      },
       "aks": {
         "name": "projectc-stage-aks-01",
         "dns_prefix": "projectc-stage-aks",
         "admin_principal_object_id": "da45dc58-166f-4dde-a109-775375cf65c3",
-        "api_server_authorized_ranges": [
-          "68.201.190.123/32"
-        ],
+        "api_server_authorized_ranges": [],
         "system_node_pool": {
           "name": "system",
           "vm_size": "Standard_D2s_v5",
@@ -137,23 +113,11 @@
           "10.0.0.0/16"
         ]
       },
-      "runner": {
-        "create": false,
-        "name": "",
-        "resource_group_name": "IACC-ProjectC-dev-rg-01",
-        "public_ip_name": "projectc-gh-runner-nat-pip",
-        "virtual_network_name": "",
-        "subnet_address_prefix": "",
-        "vm_size": "",
-        "admin_username": ""
-      },
       "aks": {
         "name": "projectc-prod-aks-01",
         "dns_prefix": "projectc-prod-aks",
         "admin_principal_object_id": "da45dc58-166f-4dde-a109-775375cf65c3",
-        "api_server_authorized_ranges": [
-          "68.201.190.123/32"
-        ],
+        "api_server_authorized_ranges": [],
         "system_node_pool": {
           "name": "system",
           "vm_size": "Standard_D2s_v5",

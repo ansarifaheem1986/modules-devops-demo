@@ -98,17 +98,7 @@ output "aks_cluster_user_role_assignment_id" {
   value       = try(module.aks[0].kubernetes_cluster_user_role_assignment_id, null)
 }
 
-output "github_runner_private_ip" {
-  description = "Private IP of the shared GitHub Actions runner VM, or null in environments that only reference its egress IP."
-  value       = try(module.github_runner[0].private_ip_address, null)
-}
-
-output "github_runner_egress_ip" {
-  description = "Static NAT IP allowed to access the public AKS API."
-  value       = local.runner_egress_ip
-}
-
 output "aks_api_server_authorized_ip_ranges" {
-  description = "Configured public AKS API allowlist, including the shared runner egress IP when configured."
+  description = "Configured public AKS API authorized IP ranges."
   value       = try(module.aks[0].api_server_authorized_ip_ranges, null)
 }

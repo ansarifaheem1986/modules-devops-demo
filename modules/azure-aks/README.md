@@ -24,7 +24,7 @@ gets the Azure Kubernetes Service Cluster User and RBAC Cluster Admin roles.
 | `system_node_pool` | object with `name`, `vm_size`, `node_count` | required |
 | `user_node_pool` | object with `name`, `vm_size`, `node_count`, `min_count`, `max_count` | required |
 | `subnet_id` | string | required |
-| `api_server_authorized_ip_ranges` | list(string) | required |
+| `api_server_authorized_ip_ranges` | list(string) | required; empty disables the authorized-range restriction |
 | `admin_principal_object_id` | Entra object ID (GUID) | required |
 | `tags` | map(string) | `{}` |
 
@@ -74,8 +74,10 @@ module "aks" {
 The cluster's default pool is configured with Ubuntu Linux as a `System` pool;
 the additional pool is Linux `User`. Nodes use Azure CNI Overlay with pod and
 service CIDRs `172.16.0.0/16` and `172.20.0.0/16`; ensure these ranges do not
-overlap the VNet or networks connected to it. The public Kubernetes API is
-restricted to the supplied authorized ranges. Run `az aks get-credentials`,
+overlap the VNet or networks connected to it. The public Kubernetes API is restricted to the supplied authorized ranges.
+An empty `api_server_authorized_ip_ranges` list omits the authorized-ranges
+profile and exposes the public API endpoint to all source IPs; use only when
+that network exposure is intentional. Run `az aks get-credentials`,
 then `kubelogin convert-kubeconfig -l azurecli`, and use `kubectl`; access is
 granted by the cluster-admin role assignment after Azure RBAC propagation.
 Local Kubernetes accounts are disabled so access uses Microsoft Entra

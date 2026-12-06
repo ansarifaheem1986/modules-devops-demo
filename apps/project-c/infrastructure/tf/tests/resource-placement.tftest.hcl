@@ -5,11 +5,6 @@ mock_provider "azurerm" {
     }
   }
 
-  mock_data "azurerm_public_ip" {
-    defaults = {
-      ip_address = "203.0.113.20"
-    }
-  }
 }
 
 run "all_dev_project_resources_use_dev_resource_group" {
@@ -45,23 +40,11 @@ run "all_dev_project_resources_use_dev_resource_group" {
       network_security_group_name   = "projectc-dev-aks-nsg"
     }
 
-    runner_settings = {
-      create                = false
-      name                  = ""
-      resource_group_name   = "IACC-ProjectC-dev-rg-01"
-      public_ip_name        = "projectc-gh-runner-nat-pip"
-      virtual_network_name  = ""
-      subnet_address_prefix = ""
-      vm_size               = ""
-      admin_username        = ""
-      admin_ssh_public_key  = ""
-    }
-
     aks_settings = {
       name                         = "projectc-dev-aks-01"
       dns_prefix                   = "projectc-dev-aks"
       admin_principal_object_id    = "da45dc58-166f-4dde-a109-775375cf65c3"
-      api_server_authorized_ranges = ["68.201.190.123/32"]
+      api_server_authorized_ranges = []
       system_node_pool = {
         name       = "system"
         vm_size    = "Standard_D2s_v5"
@@ -100,7 +83,7 @@ run "all_dev_project_resources_use_dev_resource_group" {
   }
 
   assert {
-    condition     = contains(output.aks_api_server_authorized_ip_ranges, "203.0.113.20/32")
-    error_message = "The shared runner NAT egress IP must be included in the public AKS API allowlist."
+    condition     = length(output.aks_api_server_authorized_ip_ranges) == 0
+    error_message = "The public AKS API must be unrestricted to allow GitHub-hosted runners."
   }
 }

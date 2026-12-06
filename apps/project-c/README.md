@@ -10,14 +10,13 @@ QA is intentionally not configured.
 
 | File | Purpose |
 |---|---|
-| `project-c.json` | Per-environment subscription, resource-group, VNet, subnet, NSG, AKS, node-pool, and API allowlist settings used by the deploy workflow. |
+| `project-c.json` | Per-environment subscription, resource-group, VNet, subnet, NSG, AKS, node-pool, and API exposure settings used by the deploy workflow. |
 | `project-c.example.json` | Starter configuration with a placeholder subscription ID. |
 | `infrastructure/tf/main.tf` | Creates each environment's VNet/subnet/NSG and AKS cluster in the matching resource group. |
 | `infrastructure/tf/variables.tf` | Restricts environments to dev/stage/prod and validates Project C group, network, and AKS inputs. |
 | `infrastructure/tf/versions.tf` | Pins Terraform/AzureRM and configures the Azure Storage backend. |
-| `infrastructure/tf/outputs.tf` | Exposes resource-group, network, AKS, runner egress, and role-assignment details. |
-| `infrastructure/tf/tests/` | Mocked tests cover AKS, runner egress allowlisting, and environment-specific network wiring. |
-| `modules/azure-github-runner/` | Creates the shared private GitHub Actions runner VM, dedicated subnet, NSG, static NAT Gateway, and egress IP. |
+| `infrastructure/tf/outputs.tf` | Exposes resource-group, network, AKS, and role-assignment details. |
+| `infrastructure/tf/tests/` | Mocked tests cover AKS and environment-specific network wiring. |
 | `Ingress-Setup/` | AKS managed Gateway API setup, sample HTTP application, and public Gateway/HTTPRoute manifests. |
 | `helm/spring-boot-devops-demo/` | Helm chart for the Spring Boot demo image, health probes, ClusterIP Service, and Gateway API HTTPRoute. |
 | `.github/workflows/terraform-deploy.yml` | Plans, uploads/downloads a saved plan, applies it, or destroys Project C's selected environment. |
@@ -68,114 +67,26 @@ AKS cluster autoscaler with a minimum of one and maximum of two nodes. The
 system node pool remains fixed at one Ubuntu Linux node. Dev uses
 `Standard_D2s_v4`; stage and prod use `Standard_D2s_v5`. Scaling can increase
 compute cost and requires available regional VM-family quota; the earlier
-stage/prod DSv5 quota limitation still applies. The API endpoint is public but restricted to
-`68.201.190.123/32` for administrator access. Microsoft Entra ID is enabled with Azure RBAC, and the
+stage/prod DSv5 quota limitation still applies. The API endpoint is public
+with no authorized-IP-range restriction. Microsoft Entra ID is enabled with Azure RBAC, and the
 principal configured by object ID
 `da45dc58-166f-4dde-a109-775375cf65c3` receives the **Azure Kubernetes Service
 Cluster User** and **Azure Kubernetes Service RBAC Cluster Admin** roles on
 every cluster. The Cluster User role permits `az aks get-credentials`; the
 Cluster Admin role provides full Kubernetes authorization. From that laptop, use
 `az aks get-credentials`, `kubelogin convert-kubeconfig -l azurecli`, then
-`kubectl`. Update the API CIDR if the laptop's public IP changes.
-
-### Private GitHub Actions deployment runner
-
-GitHub-hosted runners cannot connect to the AKS API because it is restricted to
-approved IP ranges. Project C uses one private Ubuntu runner VM in the dev VNet
-for deployments to all three AKS environments. It has no public IP; its
-dedicated subnet uses a static NAT Gateway egress IP. Terraform adds that
-static IP to the public API allowlist of dev, stage, and prod. The runner
-workflow uses the `self-hosted`, `linux`, `x64`, and `project-c-aks` labels.
-
-The VM, NAT Gateway, and Standard public IP incur ongoing Azure charges.
-Review and approve the Terraform plan before applying. The runner is
-persistent: allow only trusted workflows and do not run untrusted pull-request
-code on it.
-
-1. Generate an SSH key locally. Keep the private key on your computer; only
-   publish the `.pub` key:
-
-   ```bash
-   mkdir -p "$HOME/.ssh"
-   ssh-keygen -t ed25519 -C project-c-github-runner \
-     -f "$HOME/.ssh/project-c-github-runner"
-   ```
-
-2. In **modules-devops-demo → Settings → Environments → dev → Environment
-   variables**, add `RUNNER_SSH_PUBLIC_KEY` with the contents of
-   `~/.ssh/project-c-github-runner.pub`. Do not add the private key to GitHub
-   or the repository.
-
-3. From an authorized checkout, create and review a new dev Terraform plan:
-
-   ```bash
-   gh workflow run terraform-deploy.yml \
-     --repo ansarifaheem1986/modules-devops-demo \
-     --ref project-c \
-     -f application=project-c \
-     -f environment=dev \
-     -f action=plan
-   ```
-
-   Review the plan for one private runner VM, a dedicated subnet, a NAT
-   Gateway, a static public IP, and the dev AKS API allowlist change. The
-   `project-c` GitHub Environment's Azure secrets must be configured for this
-   Terraform workflow.
-
-4. Apply the exact reviewed plan using its successful plan run ID:
-
-   ```bash
-   read -r -p "Successful Project C dev plan run ID: " PLAN_RUN_ID
-   gh workflow run terraform-deploy.yml \
-     --repo ansarifaheem1986/modules-devops-demo \
-     --ref project-c \
-     -f application=project-c \
-     -f environment=dev \
-     -f action=apply \
-     -f plan_run_id="$PLAN_RUN_ID"
-   ```
-
-   The workflow summary prints the runner's private IP and static NAT egress
-   IP. Wait for cloud-init to finish before registering the runner.
-
-5. Add the same static egress IP to stage and prod AKS by creating and applying
-   a fresh Terraform plan for each environment. Their `project-c.json` runner
-   settings look up the dev NAT public IP and include it in each API allowlist.
-   Do this before using the shared runner for stage or prod deployments.
-
-6. In GitHub, open **Settings → Actions → Runners → New self-hosted runner**,
-   select Linux x64, and create a repository registration token. It is
-   short-lived; use it immediately. From a terminal where `gh` and `az` are
-   authenticated, register the private VM through Azure Run Command:
-
-   ```bash
-   az account set --subscription \
-     "$(jq -r '.environments.dev.subscription_id' apps/project-c/project-c.json)"
-   RUNNER_TOKEN="$(gh api --method POST \
-     repos/ansarifaheem1986/modules-devops-demo/actions/runners/registration-token \
-     --jq .token)"
-   trap 'unset RUNNER_TOKEN' EXIT
-
-   az vm run-command invoke \
-     --resource-group IACC-ProjectC-dev-rg-01 \
-     --name projectc-gh-runner-01 \
-     --command-id RunShellScript \
-     --scripts @modules/azure-github-runner/register-runner.sh \
-     --parameters "$RUNNER_TOKEN"
-   ```
-
-   The script installs the runner as a service with label `project-c-aks`.
-   Check **Settings → Actions → Runners** and wait for it to show **Idle**.
-   Do not paste the short-lived token into source files or commit it.
-
-7. Push the deployment workflow revision that targets the self-hosted labels,
-   then dispatch the Spring Boot deployment. The deployment job will wait for
-   the runner if it is offline or not registered.
+`kubectl`. An empty `api_server_authorized_ranges` list omits the AKS
+authorized-ranges profile so GitHub-hosted Actions runners can reach the public
+API. This exposes the endpoint to connection attempts from any internet
+address. Authentication and Kubernetes RBAC still apply, but they do not
+prevent network-level probing. For production, configure fixed, trusted
+egress CIDRs or use a private runner/network path instead.
 
 The subnet NSG explicitly permits Azure Load Balancer probes and virtual
 network traffic, and allows public inbound TCP 80/443 for Gateway ingress.
 Default outbound rules remain enabled for AKS control-plane and image-pull
-dependencies. The Kubernetes API uses a separate IP allowlist.
+dependencies. These NSG rules govern node/data-plane traffic; they do not
+control access to the AKS-managed public Kubernetes API endpoint.
 
 The Gateway controller provisions a public IP for its external Gateway. The
 test Gateway accepts public HTTP. See [Ingress-Setup](./Ingress-Setup/README.md)
@@ -271,7 +182,8 @@ JSON files.
    NSG in each environment.
 9. **Added AKS and owner access:** each environment uses the AKS module with
    Linux system/user pools, Azure RBAC Cluster Admin assignment, and the
-   laptop-IP-restricted public API endpoint.
+   public API endpoint without an authorized-IP-range restriction so GitHub-hosted
+   runners can connect.
 10. **Added test ingress:** `Ingress-Setup/` enables the AKS-managed Gateway API
    and deploys a public HTTP test route.
 11. **Validated locally:** formatting, JSON checks, backend-free initialization,

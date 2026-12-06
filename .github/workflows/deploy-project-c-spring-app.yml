@@ -82,7 +82,7 @@ jobs:
   deploy:
     name: Helm deployment
     needs: start-deployment
-    runs-on: [self-hosted, linux, x64, project-c-aks]
+    runs-on: ubuntu-latest
     environment: ${{ inputs.environment }}
     env:
       AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}

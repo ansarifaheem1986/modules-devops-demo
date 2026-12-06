@@ -59,6 +59,6 @@ output "kubernetes_cluster_user_role_assignment_id" {
 }
 
 output "api_server_authorized_ip_ranges" {
-  description = "CIDR ranges allowed to connect to the public Kubernetes API."
-  value       = azurerm_kubernetes_cluster.main.api_server_access_profile[0].authorized_ip_ranges
+  description = "CIDR ranges allowed to connect to the public Kubernetes API; empty means no authorized-range restriction is configured."
+  value       = try(azurerm_kubernetes_cluster.main.api_server_access_profile[0].authorized_ip_ranges, [])
 }

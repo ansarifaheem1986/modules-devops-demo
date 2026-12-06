@@ -31,9 +31,8 @@ requires a DNS hostname and certificate.
   az account set --subscription <project-c-subscription-id>
   ```
 
-- The current public IP is in the AKS API-server authorized range
-  (`68.201.190.123/32` by default). If it changes, update
-  `api_server_authorized_ranges` in `project-c.json`, run plan/apply, and retry.
+- The public AKS API endpoint has no authorized-IP-range restriction in the
+  current Project C configuration so GitHub-hosted runners can connect.
 
 ## Install for one environment
 
@@ -83,8 +82,9 @@ then enable the HTTPS listener and set matching `HTTPRoute.spec.hostnames`.
 Port 443 is permitted by the NSG but no HTTPS route is active until that is
 configured.
 
-The Kubernetes API endpoint is separate from application ingress and remains
-restricted to `68.201.190.123/32`. The configured Entra principal receives the
+The Kubernetes API endpoint is separate from application ingress and, in the
+current Project C configuration, is publicly reachable from any IP. The
+configured Entra principal receives the
 **Azure Kubernetes Service RBAC Cluster Admin** role for each cluster, which
 allows full Kubernetes administration after role-assignment propagation.
 

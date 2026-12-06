@@ -107,15 +107,12 @@ variable "subnet_id" {
 }
 
 variable "api_server_authorized_ip_ranges" {
-  description = "CIDR ranges allowed to reach the public Kubernetes API endpoint."
+  description = "CIDR ranges allowed to reach the public Kubernetes API endpoint. An empty list leaves the public endpoint unrestricted."
   type        = list(string)
 
   validation {
-    condition = (
-      length(var.api_server_authorized_ip_ranges) > 0 &&
-      alltrue([for cidr in var.api_server_authorized_ip_ranges : can(cidrhost(cidr, 0))])
-    )
-    error_message = "Provide at least one valid CIDR range for Kubernetes API access."
+    condition     = alltrue([for cidr in var.api_server_authorized_ip_ranges : can(cidrhost(cidr, 0))])
+    error_message = "Every AKS API authorized range must be a valid CIDR."
   }
 }
 
