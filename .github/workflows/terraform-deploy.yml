@@ -3,12 +3,21 @@ name: Terraform Deploy
 on:
   workflow_dispatch:
     inputs:
+      application:
+        description: Terraform application
+        required: true
+        type: choice
+        options:
+          - devops-demo
+          - project-c
+
       environment:
         description: Deployment Environment
         required: true
         type: choice
         options:
           - dev
+          - qa
           - stage
           - prod
 
@@ -22,7 +31,7 @@ on:
           - destroy
 
       plan_run_id:
-        description: Required for apply; run ID of a successful plan for this environment and commit
+        description: Required for apply; run ID of a successful plan for this application, environment, and commit
         required: false
         type: string
 
@@ -45,7 +54,7 @@ jobs:
     defaults:
       run:
         shell: bash
-        working-directory: apps/project-c/infrastructure/tf
+        working-directory: apps/${{ inputs.application }}/infrastructure/tf
 
     env:
       DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
@@ -56,7 +65,7 @@ jobs:
       ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
 
-      TF_STATE_KEY: project-c-${{ inputs.environment }}.tfstate
+      TF_STATE_KEY: ${{ inputs.application }}-${{ inputs.environment }}.tfstate
 
     steps:
 
@@ -90,7 +99,7 @@ jobs:
             . as $app
             | .environments[$environment] as $environment_config
             | if $environment_config == null then
-                error("No project-c configuration exists for environment \($environment)")
+                error("No \($app.app_prefix) configuration exists for environment \($environment)")
               else
                 {
                   pep_defaults: {
@@ -101,11 +110,20 @@ jobs:
                     resource_groups: $environment_config.resource_groups,
                     tags: ($app.tags // {})
                   },
-                  resource_group_settings: ($environment_config.resource_group_settings // {}),
-                  subnet_settings: ($environment_config.subnet // null)
+                  resource_group_settings: ($environment_config.resource_group_settings // {})
                 }
+                + (if $environment_config | has("subnet") then
+                     {subnet_settings: $environment_config.subnet}
+                   else
+                     {}
+                   end)
+                + (if $environment_config | has("aks") then
+                     {aks_settings: $environment_config.aks}
+                   else
+                     {}
+                   end)
               end
-          ' "$GITHUB_WORKSPACE/apps/project-c/project-c.json" \
+          ' "$GITHUB_WORKSPACE/apps/${{ inputs.application }}/${{ inputs.application }}.json" \
             > terraform.tfvars.json
 
       - name: Verify default resource group is configured for creation
@@ -122,6 +140,7 @@ jobs:
       - name: Show Environment Configuration
         run: |
           echo "Environment: $DEPLOY_ENVIRONMENT"
+          echo "Application: ${{ inputs.application }}"
           echo "State Key: $TF_STATE_KEY"
           echo "Resource Group: $(jq -r '.pep_defaults.resource_groups.default' terraform.tfvars.json)"
           cat terraform.tfvars.json
@@ -164,10 +183,11 @@ jobs:
         if: inputs.action == 'plan'
         env:
           PLAN_RUN_ID: ${{ steps.run_details.outputs.run_id }}
-          PLAN_ARTIFACT_NAME: tfplan-${{ inputs.environment }}-${{ steps.run_details.outputs.run_id }}
+          PLAN_ARTIFACT_NAME: tfplan-${{ inputs.application }}-${{ inputs.environment }}-${{ steps.run_details.outputs.run_id }}
         run: |
           {
             echo "### Saved Terraform plan"
+            echo "- Application: ${{ inputs.application }}"
             echo "- Environment: ${DEPLOY_ENVIRONMENT}"
             echo "- Plan Run ID: ${PLAN_RUN_ID}"
             echo "- State File: ${TF_STATE_KEY}"
@@ -179,19 +199,20 @@ jobs:
         run: |
           jq -n \
             --arg environment "$DEPLOY_ENVIRONMENT" \
+            --arg application "${{ inputs.application }}" \
             --arg source_sha "$GITHUB_SHA" \
             --arg run_id "$GITHUB_RUN_ID" \
-            '{environment: $environment, source_sha: $source_sha, run_id: $run_id}' \
+            '{application: $application, environment: $environment, source_sha: $source_sha, run_id: $run_id}' \
             > plan-metadata.json
 
       - name: Upload Plan
         if: inputs.action == 'plan'
         uses: actions/upload-artifact@v4
         with:
-          name: tfplan-${{ inputs.environment }}-${{ steps.run_details.outputs.run_id }}
+          name: tfplan-${{ inputs.application }}-${{ inputs.environment }}-${{ steps.run_details.outputs.run_id }}
           path: |
-            apps/project-c/infrastructure/tf/tfplan
-            apps/project-c/infrastructure/tf/plan-metadata.json
+            apps/${{ inputs.application }}/infrastructure/tf/tfplan
+            apps/${{ inputs.application }}/infrastructure/tf/plan-metadata.json
           retention-days: 7
 
       - name: Validate Plan Run ID
@@ -206,8 +227,8 @@ jobs:
         if: inputs.action == 'apply'
         uses: actions/download-artifact@v4
         with:
-          name: tfplan-${{ inputs.environment }}-${{ inputs.plan_run_id }}
-          path: apps/project-c/infrastructure/tf
+          name: tfplan-${{ inputs.application }}-${{ inputs.environment }}-${{ inputs.plan_run_id }}
+          path: apps/${{ inputs.application }}/infrastructure/tf
           run-id: ${{ inputs.plan_run_id }}
           github-token: ${{ github.token }}
 
@@ -218,9 +239,10 @@ jobs:
 
           jq -e \
             --arg environment "$DEPLOY_ENVIRONMENT" \
+            --arg application "${{ inputs.application }}" \
             --arg source_sha "$GITHUB_SHA" \
             --arg run_id "$PLAN_RUN_ID" \
-            '.environment == $environment and .source_sha == $source_sha and .run_id == $run_id' \
+            '.application == $application and .environment == $environment and .source_sha == $source_sha and .run_id == $run_id' \
             plan-metadata.json >/dev/null
 
           test -f tfplan

@@ -17,6 +17,20 @@
           "location": "eastus",
           "tags": {}
         }
+      },
+      "aks": {
+        "name": "devops-demo-dev-aks-01",
+        "dns_prefix": "devops-demo-dev-aks",
+        "system_node_pool": {
+          "name": "system",
+          "vm_size": "Standard_D2s_v5",
+          "node_count": 1
+        },
+        "user_node_pool": {
+          "name": "user",
+          "vm_size": "Standard_D2s_v5",
+          "node_count": 1
+        }
       }
     },
     "qa": {
@@ -29,6 +43,20 @@
           "create": true,
           "location": "eastus",
           "tags": {}
+        }
+      },
+      "aks": {
+        "name": "devops-demo-qa-aks-01",
+        "dns_prefix": "devops-demo-qa-aks",
+        "system_node_pool": {
+          "name": "system",
+          "vm_size": "Standard_D2s_v5",
+          "node_count": 1
+        },
+        "user_node_pool": {
+          "name": "user",
+          "vm_size": "Standard_D2s_v5",
+          "node_count": 1
         }
       }
     },
@@ -43,6 +71,20 @@
           "location": "eastus",
           "tags": {}
         }
+      },
+      "aks": {
+        "name": "devops-demo-stage-aks-01",
+        "dns_prefix": "devops-demo-stage-aks",
+        "system_node_pool": {
+          "name": "system",
+          "vm_size": "Standard_D2s_v5",
+          "node_count": 1
+        },
+        "user_node_pool": {
+          "name": "user",
+          "vm_size": "Standard_D2s_v5",
+          "node_count": 1
+        }
       }
     },
     "prod": {
@@ -55,6 +97,20 @@
           "create": true,
           "location": "eastus",
           "tags": {}
+        }
+      },
+      "aks": {
+        "name": "devops-demo-prod-aks-01",
+        "dns_prefix": "devops-demo-prod-aks",
+        "system_node_pool": {
+          "name": "system",
+          "vm_size": "Standard_D2s_v5",
+          "node_count": 1
+        },
+        "user_node_pool": {
+          "name": "user",
+          "vm_size": "Standard_D2s_v5",
+          "node_count": 1
         }
       }
     }

@@ -17,6 +17,20 @@
           "location": "eastus",
           "tags": {}
         }
+      },
+      "aks": {
+        "name": "devops-demo-dev-aks-01",
+        "dns_prefix": "devops-demo-dev-aks",
+        "system_node_pool": {
+          "name": "system",
+          "vm_size": "Standard_D2s_v5",
+          "node_count": 1
+        },
+        "user_node_pool": {
+          "name": "user",
+          "vm_size": "Standard_D2s_v5",
+          "node_count": 1
+        }
       }
     }
   }

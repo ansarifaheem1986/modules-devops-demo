@@ -27,3 +27,23 @@ variable "resource_group_settings" {
   }))
   default = {}
 }
+
+variable "aks_settings" {
+  description = "Optional AKS cluster and Linux system/user node-pool configuration."
+  type = object({
+    name               = string
+    dns_prefix         = string
+    kubernetes_version = optional(string)
+    system_node_pool = object({
+      name       = string
+      vm_size    = string
+      node_count = number
+    })
+    user_node_pool = object({
+      name       = string
+      vm_size    = string
+      node_count = number
+    })
+  })
+  default = null
+}
