@@ -1,10 +1,20 @@
 data "azurerm_client_config" "current" {}
 
+resource "azurerm_resource_provider_registration" "managed_identity" {
+  name = "Microsoft.ManagedIdentity"
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
 resource "azurerm_user_assigned_identity" "control_plane" {
   name                = "${var.name}-control-plane"
   location            = var.location
   resource_group_name = var.resource_group_name
   tags                = var.tags
+
+  depends_on = [azurerm_resource_provider_registration.managed_identity]
 }
 
 resource "azurerm_role_assignment" "network_contributor" {
