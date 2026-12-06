@@ -556,10 +556,24 @@ repository secrets if using the same service principal in all environments):
 
 | Secret | Value |
 |---|---|
+| `AZURE_CREDENTIALS` | Service-principal JSON expected by `azure/login@v2`, containing `clientId`, `clientSecret`, `subscriptionId`, and `tenantId`. |
 | `AZURE_CLIENT_ID` | Azure service principal application/client ID. |
 | `AZURE_CLIENT_SECRET` | Secret credential for that service principal. |
 | `AZURE_TENANT_ID` | Microsoft Entra tenant ID. |
 | `AZURE_SUBSCRIPTION_ID` | Project C subscription ID. |
+
+`AZURE_CREDENTIALS` is required by `azure/login@v2`; the separate client ID
+and secret are also used by `kubelogin`. Keep the JSON secret formatted like
+this, substituting the same values stored in the separate secrets:
+
+```json
+{
+  "clientId": "<AZURE_CLIENT_ID>",
+  "clientSecret": "<AZURE_CLIENT_SECRET>",
+  "subscriptionId": "<AZURE_SUBSCRIPTION_ID>",
+  "tenantId": "<AZURE_TENANT_ID>"
+}
+```
 
 The service principal must also be authorized to access Kubernetes. A
 subscription/resource-group Contributor role by itself does not grant
