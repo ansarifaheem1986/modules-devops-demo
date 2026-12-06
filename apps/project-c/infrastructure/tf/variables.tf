@@ -69,6 +69,8 @@ variable "aks_settings" {
       name       = string
       vm_size    = string
       node_count = number
+      min_count  = number
+      max_count  = number
     })
   })
   default = null

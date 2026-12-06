@@ -53,6 +53,8 @@ run "all_dev_project_resources_use_dev_resource_group" {
         name       = "user"
         vm_size    = "Standard_D2s_v5"
         node_count = 1
+        min_count  = 1
+        max_count  = 2
       }
     }
   }

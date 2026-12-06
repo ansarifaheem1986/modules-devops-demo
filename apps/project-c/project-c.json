@@ -44,7 +44,9 @@
         "user_node_pool": {
           "name": "user",
           "vm_size": "Standard_D2s_v4",
-          "node_count": 1
+          "node_count": 1,
+          "min_count": 1,
+          "max_count": 2
         }
       }
     },
@@ -86,7 +88,9 @@
         "user_node_pool": {
           "name": "user",
           "vm_size": "Standard_D2s_v5",
-          "node_count": 1
+          "node_count": 1,
+          "min_count": 1,
+          "max_count": 2
         }
       }
     },
@@ -128,7 +132,9 @@
         "user_node_pool": {
           "name": "user",
           "vm_size": "Standard_D2s_v5",
-          "node_count": 1
+          "node_count": 1,
+          "min_count": 1,
+          "max_count": 2
         }
       }
     }

@@ -22,14 +22,19 @@ gets the Azure Kubernetes Service Cluster User and RBAC Cluster Admin roles.
 | `dns_prefix` | string | required |
 | `kubernetes_version` | string or null | null (Azure default) |
 | `system_node_pool` | object with `name`, `vm_size`, `node_count` | required |
-| `user_node_pool` | object with `name`, `vm_size`, `node_count` | required |
+| `user_node_pool` | object with `name`, `vm_size`, `node_count`, `min_count`, `max_count` | required |
 | `subnet_id` | string | required |
 | `api_server_authorized_ip_ranges` | list(string) | required |
 | `admin_principal_object_id` | Entra object ID (GUID) | required |
 | `tags` | map(string) | `{}` |
 
 Pool names must be 1-12 lowercase letters or numbers and start with a letter.
-Both pools require a VM size and a positive whole-number node count.
+Both pools require a VM size and a positive whole-number node count. The user
+pool always has autoscaling enabled; its `min_count`, `node_count`, and
+`max_count` must be whole numbers satisfying
+`1 <= min_count <= node_count <= max_count`. Terraform ignores changes to the
+live user-pool node count so it does not revert changes made by the AKS
+cluster autoscaler.
 
 ## Example
 
@@ -52,6 +57,8 @@ module "aks" {
     name       = "user"
     vm_size    = "Standard_D2s_v5"
     node_count = 1
+    min_count  = 1
+    max_count  = 2
   }
 
   subnet_id = module.subnet.id

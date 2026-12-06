@@ -62,9 +62,12 @@ These environments intentionally use overlapping address spaces. Keep their
 VNets isolated; do not peer them or route traffic between them unless their
 address plans are changed to non-overlapping ranges.
 
-The dev cluster uses one Ubuntu Linux system node and one Linux user node, each
-`Standard_D2s_v4`; stage and prod are configured for `Standard_D2s_v5`. The API
-endpoint is public but restricted to
+Each environment starts its Linux user node pool at one node and enables the
+AKS cluster autoscaler with a minimum of one and maximum of two nodes. The
+system node pool remains fixed at one Ubuntu Linux node. Dev uses
+`Standard_D2s_v4`; stage and prod use `Standard_D2s_v5`. Scaling can increase
+compute cost and requires available regional VM-family quota; the earlier
+stage/prod DSv5 quota limitation still applies. The API endpoint is public but restricted to
 `68.201.190.123/32`. Microsoft Entra ID is enabled with Azure RBAC, and the
 principal configured by object ID
 `da45dc58-166f-4dde-a109-775375cf65c3` receives the **Azure Kubernetes Service
@@ -361,7 +364,7 @@ state; ingress is enabled from your terminal after Terraform succeeds.
      --resource-group "$DEV_RESOURCE_GROUP" \
      --name projectc-dev-aks-01 \
      --query nodeResourceGroup --output tsv)"
-     
+
    az network public-ip list \
      --resource-group "$AKS_NODE_RESOURCE_GROUP" \
      --query '[].{name:name,ipAddress:ipAddress,provisioningState:provisioningState}' \

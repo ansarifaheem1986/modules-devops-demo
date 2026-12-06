@@ -65,10 +65,17 @@ resource "azurerm_kubernetes_cluster_node_pool" "user" {
   kubernetes_cluster_id = azurerm_kubernetes_cluster.main.id
   vm_size               = var.user_node_pool.vm_size
   node_count            = var.user_node_pool.node_count
+  auto_scaling_enabled  = true
+  min_count             = var.user_node_pool.min_count
+  max_count             = var.user_node_pool.max_count
   os_type               = "Linux"
   mode                  = "User"
   vnet_subnet_id        = var.subnet_id
   tags                  = var.tags
+
+  lifecycle {
+    ignore_changes = [node_count]
+  }
 }
 
 resource "azurerm_role_assignment" "cluster_admin" {

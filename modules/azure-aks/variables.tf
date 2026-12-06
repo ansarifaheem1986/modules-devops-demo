@@ -69,6 +69,8 @@ variable "user_node_pool" {
     name       = string
     vm_size    = string
     node_count = number
+    min_count  = number
+    max_count  = number
   })
 
   validation {
@@ -76,9 +78,15 @@ variable "user_node_pool" {
       can(regex("^[a-z][a-z0-9]{0,11}$", var.user_node_pool.name)) &&
       length(trimspace(var.user_node_pool.vm_size)) > 0 &&
       var.user_node_pool.node_count >= 1 &&
-      floor(var.user_node_pool.node_count) == var.user_node_pool.node_count
+      floor(var.user_node_pool.node_count) == var.user_node_pool.node_count &&
+      var.user_node_pool.min_count >= 1 &&
+      floor(var.user_node_pool.min_count) == var.user_node_pool.min_count &&
+      var.user_node_pool.max_count >= var.user_node_pool.min_count &&
+      floor(var.user_node_pool.max_count) == var.user_node_pool.max_count &&
+      var.user_node_pool.node_count >= var.user_node_pool.min_count &&
+      var.user_node_pool.node_count <= var.user_node_pool.max_count
     )
-    error_message = "The Linux user node pool requires a valid short name, VM size, and positive whole-number node count."
+    error_message = "The Linux user node pool requires a valid short name and VM size, with whole-number node counts satisfying 1 <= min_count <= node_count <= max_count."
   }
 }
 
