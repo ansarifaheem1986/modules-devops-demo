@@ -163,8 +163,13 @@ jobs:
             --client-id "$AZURE_CLIENT_ID" \
             --client-secret "$AZURE_CLIENT_SECRET" \
             --tenant-id "$AZURE_TENANT_ID"
+          api_versions="$(kubectl api-versions)"
+          if ! grep -Fxq "gateway.networking.k8s.io/v1" <<< "$api_versions"; then
+            echo "::error::AKS does not currently advertise the Gateway API v1 CRD. Enable AKS Gateway API and Application Routing Istio, then wait for the Gateway CRDs before deploying. Run apps/project-c/Ingress-Setup/setup.sh dev from an authorized terminal and retry."
+            exit 1
+          fi
           if ! kubectl get gateway project-c-gateway --namespace ingress-demo; then
-            echo "::error::The Azure service principal used by this workflow cannot read the Gateway API resource. Assign Azure Kubernetes Service RBAC Writer on the ingress-demo namespace and the Gateway API custom-resource role described in apps/project-c/runbook_aks_deployment.md, then retry after role-assignment propagation."
+            echo "::error::The Gateway API v1 is available, but this service principal cannot read project-c-gateway. Verify the AKS RBAC Writer namespace assignment and custom-resource role for the workflow identity, then retry after role-assignment propagation."
             exit 1
           fi
 

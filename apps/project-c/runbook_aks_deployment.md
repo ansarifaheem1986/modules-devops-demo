@@ -259,6 +259,7 @@ applies the sample service and Gateway resources, waits for the Gateway
 address, and prints its HTTP URL. Check Gateway API readiness:
 
 ```bash
+kubectl api-versions | grep '^gateway.networking.k8s.io/'
 kubectl get gatewayclass approuting-istio
 kubectl get gateway project-c-gateway --namespace ingress-demo
 kubectl get httproute --namespace ingress-demo
@@ -442,12 +443,33 @@ GitHub service principal. The definitive check is to rerun the deployment
 workflow, which authenticates using the GitHub environment credentials:
 
 ```bash
-kubectl auth can-i get gateways.gateway.networking.k8s.io \
-  --namespace ingress-demo
-kubectl auth can-i create httproutes.gateway.networking.k8s.io \
-  --namespace ingress-demo
-kubectl get gateway project-c-gateway --namespace ingress-demo
+az role definition list \
+  --name "$ROLE_NAME" \
+  --query '[].{role:roleName,id:name,dataActions:permissions[0].dataActions,assignableScopes:assignableScopes}' \
+  --output json
+
+az role assignment list \
+  --all \
+  --assignee "$DEPLOYMENT_SP_OBJECT_ID" \
+  --query '[].{role:roleDefinitionName,scope:scope,principal:principalId,condition:condition}' \
+  --output table
 ```
+
+Verify the role definition includes `customresources/read`, `write`, and
+`delete`, and that the assignment table contains both:
+
+- `Azure Kubernetes Service RBAC Writer` at
+  `${AKS_ID}/namespaces/ingress-demo`
+- `Project C Gateway API CRD Writer` at `${AKS_ID}`
+
+Do not rerun Actions until these assignments are present for object ID
+`d3375ec1-05f4-472c-bdfa-e86a3777099a`. If either assignment is missing, rerun
+only that role's `az role assignment create` command above. If both are
+present but the workflow remains forbidden, verify the GitHub environment's
+`AZURE_CLIENT_ID` matches the `clientId` (`appId`) returned by
+`az ad sp show --id "$DEPLOYMENT_SP_OBJECT_ID"` and check the role definition's
+data actions and assignment scopes. Allow at least five minutes for Azure
+authorization propagation.
 
 From the deployment repository's `project-c` branch, dispatch the workflow
 with the successful image tag:
@@ -477,6 +499,23 @@ the application.
 
 The following errors were observed while fixing the dev deployment. Use this
 section if the same messages appear again:
+
+The latest repeat was deployment run
+[49010759013](https://github.com/ansarifaheem1986/modules-devops-demo/actions/runs/49010759013).
+Azure login and AKS credential retrieval completed, but the workflow principal
+was still forbidden from reading the Gateway. This confirms connectivity is
+working; verify the role definition and the two exact-scope assignments above
+before rerunning. Repeated workflow retries and `az provider register` do not
+repair a missing Kubernetes Azure RBAC assignment.
+
+Run
+[49011439413](https://github.com/ansarifaheem1986/modules-devops-demo/actions/runs/49011439413)
+reported `the server doesn't have a resource type "gateway"` instead of
+`Forbidden`. This means the Kubernetes API discovery on that cluster did not
+advertise the Gateway kind; it is not evidence that the role assignment failed.
+Enable Gateway API and Application Routing Istio with the setup script, verify
+`gateway.networking.k8s.io/v1` is listed by `kubectl api-versions`, and only
+then rerun the deploy workflow.
 
 | Error | Cause | Correction |
 |---|---|---|
@@ -702,6 +741,16 @@ the requests traversed the Gateway data path:
   A local `kubectl` test is conclusive only if kubeconfig is authenticated as
   the deployment service principal; otherwise use the GitHub deployment
   workflow to verify that identity.
+- **`the server doesn't have a resource type "gateway"`:** this is different
+  from `Forbidden`. Kubernetes discovery does not currently contain the
+  Gateway API kind, usually because AKS Gateway API/Application Routing Istio
+  is not enabled or its CRDs are not installed yet. From an authorized local
+  terminal at the repository root, run
+  `bash apps/project-c/Ingress-Setup/setup.sh dev`, wait for it to finish, and
+  verify `kubectl api-versions | grep '^gateway.networking.k8s.io/'`. Retry
+  deployment only after `gateway.networking.k8s.io/v1` appears. The workflow
+  now checks this API group first and reports a CRD setup error separately
+  from an Azure RBAC denial.
 - **Gateway class or address missing:** check the Azure CLI version, setup
   script output, GatewayClass, and Gateway status/conditions. Wait for
   controller provisioning before deploying the application.
